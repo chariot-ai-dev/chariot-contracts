@@ -1,16 +1,123 @@
-// spr — a Theia PACKAGE: messages + interfaces + node(s), ONE linkable unit.
-// `package system.spr` — the FQN mirrors the dir (system/spr/) 1:1, no
-// tautological `packages/` prefix. Built ONCE as a lib via
-//   artheia gen-fc-lib system/spr/package.art --out src
-// → src/{lib,impl} → //src/lib:spr_lib. A composition (the tester below, or a
-// real user workspace) IMPORTS system.spr and links that prebuilt lib.
+// spr — the structured perception representation (docs/SPR.md) as a Theia PACKAGE.
 //
-// Edit this: add your messages, interfaces, and node ports. Multiple nodes are
-// fine — they build as ONE package lib. The ProbeCtl below is the test surface:
-// the RF probe (test/spr.robot) calls Ping over TIPC to prove the node serves.
+// Step 1 slice (2026-11-12, bond002): the frame's HEADER rides TIPC + nanopb as
+// SprFrameHeader on the SprFrameFeed sender/receiver interface; its BULK (the grid
+// layers) rides ara::rds (iceoryx, zero copy) as ONE self-describing chunk per
+// frame (impl/spr_wire.hh: SprChunkHeader + layer table + the layer planes). The
+// header and the chunk are tied by `seq` (and carry the same `stamp_ns`).
+// The producer/consumer pair in the tester measures the contract and the latency.
+//
+// Codegen: artheia gen-fc-lib system/spr/package.art --out src --proto-out proto --ns ara::spr
 
 package system.spr
 
+
+// ---- enums ----------------------------------------------------------------
+// gen-proto scopes each value with its enum (proto label SprProfile_WC), but the
+// generated codecs ALSO alias every value flat into ara::spr (ara::spr::WC), so
+// value names must be unique across the whole package (hence LAYER_NONE /
+// DTYPE_NONE, not NONE twice).
+
+enum SprSource {
+    PERCEPTION = 0
+    SIM_TRUTH  = 1
+    REPLAY     = 2
+}
+
+// SPR.md §2.1. The spec has `string profile`; a fixed enum is cheaper in nanopb
+// (no char[] to size) and a consumer must match it exactly anyway.
+enum SprProfile {
+    PROFILE_UNSET = 0
+    WC    = 1      // 160 x 160 at 0.10 m
+    ROAD  = 2      // 200 x 200 at 0.40 m
+}
+
+// SPR.md §2.2: the named physical layers. A layer is identified by this id,
+// not by a string name (the spec's `name`).
+enum SprLayer {
+    LAYER_NONE     = 0
+    OBSERVED       = 1
+    CLASS          = 2
+    CLASS_CONF     = 3
+    HEIGHT_BAND    = 4
+    ELEVATION      = 5
+    ELEVATION_CONF = 6
+    SLOPE_X        = 7
+    SLOPE_Y        = 8
+    STEP           = 9
+    SURFACE        = 10
+    ROUGHNESS      = 11
+}
+
+enum SprDtype {
+    DTYPE_NONE = 0
+    U8   = 1
+    I8   = 2
+    I16  = 3
+}
+
+// The `class` layer's values (a uint8 per cell; 0 = unknown).
+enum SprClass {
+    UNKNOWN        = 0
+    FLOOR          = 1     // floor / road
+    KERB           = 2
+    STAIRS_OR_DROP = 3
+    RAMP           = 4
+    WALL           = 5
+    DOOR           = 6
+    GLASS          = 7
+    FURNITURE      = 8
+    PERSON         = 9
+    VEHICLE        = 10
+    MOBILITY       = 11
+    VEGETATION     = 12
+    OTHER_OBSTACLE = 13
+}
+
+
+// ---- the header: the small, fixed part of a frame (TIPC) -------------------
+
+message SprGridSpec {
+    float  resolution_m          // cell edge [m]
+    uint32 width                 // cells along x (forward)
+    uint32 height                // cells along y (left)
+    float  origin_x_m            // centre of cell (0,0) in base_link
+    float  origin_y_m
+}
+
+// One layer present in the frame, and where its plane sits in the RDS chunk.
+// value = raw * scale + offset in the layer's unit; `unknown` is the raw value
+// that means "not seen".
+message SprLayerDesc {
+    SprLayer layer
+    SprDtype dtype
+    float    scale
+    float    offset
+    sint32   unknown
+    uint32   offset_bytes        // from the start of the chunk
+    uint32   size_bytes          // width * height * sizeof(dtype)
+}
+
+message SprFrameHeader {
+    uint32      version          // SPR.md: 0
+    uint64      seq              // ties this header to its RDS chunk
+    uint64      stamp_ns         // CAPTURE time, CLOCK_REALTIME
+    uint64      pub_ns           // publish time (latency measurement only)
+    SprSource   source
+    SprProfile  profile
+    SprGridSpec grid
+    repeated SprLayerDesc layers [max_count:16]
+    uint32      chunk_bytes      // the RDS chunk's payload size
+    uint32      n_objects        // stub: objects / movers not carried yet
+    uint32      n_movers
+}
+
+interface senderReceiver SprFrameFeed {
+    data SprFrameHeader header
+}
+
+
+// ---- the consumer's measurement surface (the probe reads it) ---------------
 
 message SprEmpty { }
 
@@ -19,21 +126,90 @@ message SprStatus {
     bool   ready = 2
 }
 
-// The test/probe surface: the RF suite binds a client and calls these over TIPC
-// (the "node impersonated by a probe" — a port connector, no ProbeDaemon node in
-// the executable). Ping proves the node is up + serving in isolation.
+message SprStatsQuery {
+    bool reset                   // zero the counters after reading
+}
+
+message SprStats {
+    uint64 headers               // headers received (TIPC)
+    uint64 chunks                // chunks taken (RDS)
+    uint64 paired                // header + chunk matched by seq
+    uint64 header_gaps           // seq gaps seen on the header feed
+    uint64 chunk_gaps            // seq gaps seen on the chunk stream
+    uint64 unpaired              // a header or chunk that never found its partner
+    uint64 contract_fail         // paired frames that broke the contract
+    uint64 stamp_regress         // stamps not strictly increasing
+    uint32 lat_p50_us            // capture stamp -> pair complete
+    uint32 lat_p99_us
+    uint32 lat_max_us
+    uint32 hdr_p50_us            // header publish -> header received (TIPC)
+    uint32 hdr_max_us
+    uint32 rds_p50_us            // chunk publish -> chunk taken (RDS)
+    uint32 rds_max_us
+    uint32 check_p50_us          // the contract check itself
+    uint32 chunk_bytes           // last frame
+    uint32 n_layers              // last frame
+    uint64 last_seq
+    string last_error [max_size:160]
+}
+
 interface clientServer CtlIf {
     operation Ping(in p: SprEmpty) returns SprStatus
 }
 
-// The package's real node. tipc 0x800100F0 (pick your own range). A GenServer
-// serving CtlIf. Add real ports (senderReceiver streams, more ops) as your
-// package grows; the impl handler lives in src/impl/SprCtrl_handlers.cc.
+interface clientServer SprStatsIf {
+    operation GetStats(in q: SprStatsQuery) returns SprStats
+}
+
+
+// ---- nodes -----------------------------------------------------------------
+// TIPC range 0xd0170000 (the scaffold's 0x800100F0 is every fresh package's
+// default and collides between packages running on one host).
+
 node atomic SprCtrl {
-    tipc type=0x800100F0 instance=0
+    tipc type=0xd0170001 instance=0
     reporting = true
     tag = "Spr"
     ports {
         server ctl provides CtlIf
+    }
+}
+
+// Synthetic frames at `rate_hz`: a flat floor seen to `range_m`, one obstacle
+// circling the ego. Writes the chunk on RDS, then broadcasts the header.
+node atomic SprProducer {
+    tipc type=0xd0170002 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprP"
+    ports {
+        sender header_out provides SprFrameFeed
+    }
+    params {
+        rate_hz   : float  = 15.0
+        profile   : string = "wc"      // wc | road
+        layer_set : string = "min"     // min = observed,class,step ; full = all of §2.2
+        range_m   : float  = 6.0
+    }
+    rds {
+        // one chunk per frame, all layers; sized for the largest case
+        // (road + full = 480,000 B + the chunk header)
+        stream grid { role=writer chunk_size=524288 history=4 }
+    }
+}
+
+// Reads headers (TIPC) and chunks (RDS), pairs them by seq, checks the
+// contract, counts drops and latency; serves the numbers on SprStatsIf.
+node atomic SprConsumer {
+    tipc type=0xd0170003 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprC"
+    ports {
+        receiver header_in requires SprFrameFeed
+        server   stats     provides SprStatsIf
+    }
+    params {
+        writer_instance : string = "/Spr_producer/grid"   // the WRITER's stream (hand-resolved)
     }
 }
