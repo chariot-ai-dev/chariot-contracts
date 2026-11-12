@@ -190,11 +190,17 @@ node atomic SprProducer {
         profile   : string = "wc"      // wc | road
         layer_set : string = "min"     // min = observed,class,step ; full = all of §2.2
         range_m   : float  = 6.0
+        mode      : string = "single"  // single = one chunk per frame on `grid`;
+                                       // per_layer = one chunk per layer on l_* (min set only)
     }
     rds {
         // one chunk per frame, all layers; sized for the largest case
         // (road + full = 480,000 B + the chunk header)
         stream grid { role=writer chunk_size=524288 history=4 }
+        // the per-layer trial (mode = per_layer): a stream per layer of the min set
+        stream l_observed { role=writer chunk_size=65536 history=4 }
+        stream l_class    { role=writer chunk_size=65536 history=4 }
+        stream l_step     { role=writer chunk_size=65536 history=4 }
     }
 }
 
@@ -216,5 +222,8 @@ node atomic SprConsumer {
         // names the node; and the reader is not called `grid` too, because two
         // streams of one name in a package emit grid_spec() twice.
         stream frames { role=reader from=spr_producer.grid chunk_size=524288 history=4 }
+        stream r_observed { role=reader from=spr_producer.l_observed chunk_size=65536 history=4 }
+        stream r_class    { role=reader from=spr_producer.l_class    chunk_size=65536 history=4 }
+        stream r_step     { role=reader from=spr_producer.l_step     chunk_size=65536 history=4 }
     }
 }
