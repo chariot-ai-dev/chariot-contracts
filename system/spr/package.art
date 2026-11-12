@@ -1,0 +1,39 @@
+// spr — a Theia PACKAGE: messages + interfaces + node(s), ONE linkable unit.
+// `package system.spr` — the FQN mirrors the dir (system/spr/) 1:1, no
+// tautological `packages/` prefix. Built ONCE as a lib via
+//   artheia gen-fc-lib system/spr/package.art --out src
+// → src/{lib,impl} → //src/lib:spr_lib. A composition (the tester below, or a
+// real user workspace) IMPORTS system.spr and links that prebuilt lib.
+//
+// Edit this: add your messages, interfaces, and node ports. Multiple nodes are
+// fine — they build as ONE package lib. The ProbeCtl below is the test surface:
+// the RF probe (test/spr.robot) calls Ping over TIPC to prove the node serves.
+
+package system.spr
+
+
+message SprEmpty { }
+
+message SprStatus {
+    uint32 seq   = 1
+    bool   ready = 2
+}
+
+// The test/probe surface: the RF suite binds a client and calls these over TIPC
+// (the "node impersonated by a probe" — a port connector, no ProbeDaemon node in
+// the executable). Ping proves the node is up + serving in isolation.
+interface clientServer CtlIf {
+    operation Ping(in p: SprEmpty) returns SprStatus
+}
+
+// The package's real node. tipc 0x800100F0 (pick your own range). A GenServer
+// serving CtlIf. Add real ports (senderReceiver streams, more ops) as your
+// package grows; the impl handler lives in src/impl/SprCtrl_handlers.cc.
+node atomic SprCtrl {
+    tipc type=0x800100F0 instance=0
+    reporting = true
+    tag = "Spr"
+    ports {
+        server ctl provides CtlIf
+    }
+}
