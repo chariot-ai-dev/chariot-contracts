@@ -393,7 +393,9 @@ node atomic SprTruth {
         rig_hfov    : float  = 137.0
         rig_width   : uint32 = 640
         rig_height  : uint32 = 360
-        ego_half_x  : float  = 2.5      // the ego's own body, ignored (model3: 4.79 x 2.16 m)
+        origin_x    : float  = 0.0      // the vehicle's actor origin in base_link (the rear axle at
+        origin_z    : float  = 0.0      //   ground): rig poses are relative to the actor origin
+        ego_half_x  : float  = 2.5      // the ego's own body around the actor origin, ignored (model3: 4.79 x 2.16 m)
         ego_half_y  : float  = 1.15
         stride      : uint32 = 1        // pixel subsampling
     }
