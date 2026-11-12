@@ -98,6 +98,64 @@ message SprLayerDesc {
     uint32   size_bytes          // width * height * sizeof(dtype)
 }
 
+// ---- movers and static objects (SPR.md 2.3, 2.4), in the frame's base_link ----
+
+// One mover: the box centre at its ground contact, in base_link of the ego AT THE
+// FRAME's capture (x fwd, y LEFT, z up from the ego's ground); yaw rad, + left;
+// velocity = the mover's own (not ego-relative), in those axes; variances 0 for truth.
+message SprMover {
+    uint32   id                  // the producer's track id
+    SprClass cls                 // PERSON, VEHICLE, MOBILITY
+    float    x
+    float    y
+    float    z
+    float    yaw
+    float    vx
+    float    vy
+    float    yaw_rate
+    float    half_x              // box half extents, m
+    float    half_y
+    float    half_z
+    float    var_x               // position / heading variances (the 3x3's diagonal)
+    float    var_y
+    float    var_yaw
+}
+
+// A truth source's movers of one capture (carla_ws publishes one per server frame).
+message SprMoverSet {
+    uint64 frame                 // the source's frame (CARLA: = the cameras' frame_id)
+    uint64 stamp_ns              // capture, the cameras' clock (CARLA: sim time)
+    uint64 wall_ns               // the same instant in CLOCK_REALTIME (latency from capture)
+    repeated SprMover movers [max_count:48]
+}
+
+interface senderReceiver SprMoverFeed {
+    data SprMoverSet set
+}
+
+enum SprObjectSource {
+    OBJ_GROUND_CONTACT = 0
+    OBJ_TWO_VIEW       = 1
+    OBJ_HULL           = 2
+    OBJ_TRUTH          = 3
+}
+
+// One static object: an oriented box on the ground, base_link.
+message SprObject {
+    uint32          id           // frame-local
+    uint32          track_hint   // the producer's own id when it has one, else 0
+    SprClass        cls
+    uint32          class_conf   // 0..255
+    float           x            // box centre at the ground, m
+    float           y
+    float           yaw
+    float           half_x
+    float           half_y
+    float           height
+    uint32          exist_conf   // 0..255
+    SprObjectSource source
+}
+
 message SprFrameHeader {
     uint32      version          // SPR.md: 0
     uint64      seq              // ties this header to its RDS chunk
@@ -108,8 +166,11 @@ message SprFrameHeader {
     SprGridSpec grid
     repeated SprLayerDesc layers [max_count:16]
     uint32      chunk_bytes      // the RDS chunk's payload size
-    uint32      n_objects        // stub: objects / movers not carried yet
-    uint32      n_movers
+    uint32      n_objects        // = objects_count (kept from v0)
+    uint32      n_movers         // = movers_count
+    repeated SprMover  movers  [max_count:32]   // SPR.md 2.4 (step 4)
+    repeated SprObject objects [max_count:32]   // SPR.md 2.3 (step 4)
+    uint64      capture_wall_ns  // the capture in CLOCK_REALTIME when the source knows it, else 0
 }
 
 interface senderReceiver SprFrameFeed {
@@ -312,11 +373,17 @@ node atomic SprTruth {
     requires_rds
     tag = "SprT"
     ports {
-        sender header_out provides SprFrameFeed
-        server run        provides SprRunIf
+        sender   header_out provides SprFrameFeed
+        server   run        provides SprRunIf
+        receiver mover_in   requires SprMoverFeed   // the truth source's movers, by frame
     }
     params {
         enabled     : bool   = false
+        lift        : string = "gather"  // gather: cell -> pixel through per-camera tables (step 4);
+                                         // scatter: pixel -> cell (step 3)
+        compare_dir   : string = ""      // "" = off; else every compare_every-th frame is ALSO
+        compare_every : uint32 = 0       //   rendered by the other lift, both written as recordings
+                                         //   <compare_dir>/{scatter,gather} (before / after)
         profile     : string = "road"
         min_members : uint32 = 1
         rig_fl      : string = ""       // "x,y,z,yaw,pitch,roll" in base_link (m, deg; y left, yaw + left)
