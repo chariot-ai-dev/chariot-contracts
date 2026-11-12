@@ -161,6 +161,23 @@ interface clientServer SprStatsIf {
     operation GetStats(in q: SprStatsQuery) returns SprStats
 }
 
+// The recorder's and the replayer's progress (the probe waits on it).
+message SprRunQuery { }
+
+message SprRunStatus {
+    uint64 frames                // recorded / replayed so far
+    uint64 total                 // replayer: frames in the recording; recorder: 0
+    uint64 refused               // frames the contract refused (recorder) / unreadable files (replayer)
+    uint64 bytes                 // written / read
+    bool   done                  // replayer: the recording is played out
+    string dir [max_size:160]
+    string last_error [max_size:160]
+}
+
+interface clientServer SprRunIf {
+    operation GetRun(in q: SprRunQuery) returns SprRunStatus
+}
+
 
 // ---- nodes -----------------------------------------------------------------
 // TIPC range 0xd0170000 (the scaffold's 0x800100F0 is every fresh package's
@@ -192,6 +209,7 @@ node atomic SprProducer {
         range_m   : float  = 6.0
         mode      : string = "single"  // single = one chunk per frame on `grid`;
                                        // per_layer = one chunk per layer on l_* (min set only)
+        enabled   : bool   = true      // false: idle (a replay run uses the same rig)
     }
     rds {
         // one chunk per frame, all layers; sized for the largest case
@@ -225,5 +243,51 @@ node atomic SprConsumer {
         stream r_observed { role=reader from=spr_producer.l_observed chunk_size=65536 history=4 }
         stream r_class    { role=reader from=spr_producer.l_class    chunk_size=65536 history=4 }
         stream r_step     { role=reader from=spr_producer.l_step     chunk_size=65536 history=4 }
+        stream r_replay   { role=reader from=spr_replayer.replay     chunk_size=524288 history=4 }
+    }
+}
+
+// The recorder (SPR.md §8): writes the live feed into the recording directory
+//   <out_dir>/meta.yaml, frames/<stamp_ns>.npz (one array per layer + `seq`),
+//   objects.jsonl, movers.jsonl, ego.jsonl (empty until those are carried).
+// Only frames that pass the contract are written; the rest are counted.
+node atomic SprRecorder {
+    tipc type=0xd0170004 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprR"
+    ports {
+        receiver header_in requires SprFrameFeed
+        server   run       provides SprRunIf
+    }
+    params {
+        out_dir    : string = ""      // "" = not recording
+        max_frames : uint32 = 0       // 0 = no limit
+    }
+    rds {
+        stream rec_live   { role=reader from=spr_producer.grid   chunk_size=524288 history=4 }
+        stream rec_replay { role=reader from=spr_replayer.replay chunk_size=524288 history=4 }
+    }
+}
+
+// The replayer (SPR.md §3): plays a recording back at its stamps, re-stamped
+// in the replay's clock (stamp' = start + (stamp - first stamp)), source REPLAY.
+// The same header on the same feed; its chunks on its own stream.
+node atomic SprReplayer {
+    tipc type=0xd0170005 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprY"
+    ports {
+        sender header_out provides SprFrameFeed
+        server run        provides SprRunIf
+    }
+    params {
+        in_dir         : string = ""     // "" = idle
+        start_delay_ms : uint32 = 2000   // let consumers join the feed first
+        loop           : bool   = false
+    }
+    rds {
+        stream replay { role=writer chunk_size=524288 history=4 }
     }
 }
