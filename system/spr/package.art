@@ -210,6 +210,8 @@ node atomic SprProducer {
         mode      : string = "single"  // single = one chunk per frame on `grid`;
                                        // per_layer = one chunk per layer on l_* (min set only)
         enabled   : bool   = true      // false: idle (a replay run uses the same rig)
+        min_members : uint32 = 1       // hold the first frame until this many receivers
+                                       // have joined the header feed (pg), 10 s at most
     }
     rds {
         // one chunk per frame, all layers; sized for the largest case
@@ -244,6 +246,7 @@ node atomic SprConsumer {
         stream r_class    { role=reader from=spr_producer.l_class    chunk_size=65536 history=4 }
         stream r_step     { role=reader from=spr_producer.l_step     chunk_size=65536 history=4 }
         stream r_replay   { role=reader from=spr_replayer.replay     chunk_size=524288 history=4 }
+        stream r_truth    { role=reader from=spr_truth.frame         chunk_size=524288 history=4 }
     }
 }
 
@@ -267,6 +270,7 @@ node atomic SprRecorder {
     rds {
         stream rec_live   { role=reader from=spr_producer.grid   chunk_size=524288 history=4 }
         stream rec_replay { role=reader from=spr_replayer.replay chunk_size=524288 history=4 }
+        stream rec_truth  { role=reader from=spr_truth.frame     chunk_size=524288 history=4 }
     }
 }
 
@@ -284,10 +288,58 @@ node atomic SprReplayer {
     }
     params {
         in_dir         : string = ""     // "" = idle
-        start_delay_ms : uint32 = 2000   // let consumers join the feed first
+        start_delay_ms : uint32 = 2000   // and then wait for min_members receivers
         loop           : bool   = false
+        min_members    : uint32 = 1
     }
     rds {
         stream replay { role=writer chunk_size=524288 history=4 }
+    }
+}
+
+// The TRUTH RENDERER (SPR.md §3, the CARLA producer; R1): the road-profile frame
+// from carla_ws's rig on the host RouDi. Per tick it takes the 4 depth cameras
+// (float32 planar metres) and the 4 semantic cameras (CARLA tags) of one
+// frame_id, lifts every pixel into base_link through the rig's poses
+// (rig_* = carla_ws tools/rig_config.py on config/rig.yaml, the one source), and
+// renders: observed (a cell some pixel saw this frame: range and occlusion are
+// the cameras'), class (the tags, by priority), height_band, elevation (the
+// lowest point of the cell's ground pixels), slope and step (from the elevation
+// of the neighbours). Stamp = the cameras' sim time. Movers: none yet (n_movers 0).
+node atomic SprTruth {
+    tipc type=0xd0170006 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprT"
+    ports {
+        sender header_out provides SprFrameFeed
+        server run        provides SprRunIf
+    }
+    params {
+        enabled     : bool   = false
+        profile     : string = "road"
+        min_members : uint32 = 1
+        rig_fl      : string = ""       // "x,y,z,yaw,pitch,roll" in base_link (m, deg; y left, yaw + left)
+        rig_fr      : string = ""
+        rig_rl      : string = ""
+        rig_rr      : string = ""
+        rig_hfov    : float  = 137.0
+        rig_width   : uint32 = 640
+        rig_height  : uint32 = 360
+        ego_half_x  : float  = 2.5      // the ego's own body, ignored (model3: 4.79 x 2.16 m)
+        ego_half_y  : float  = 1.15
+        stride      : uint32 = 1        // pixel subsampling
+    }
+    rds {
+        stream frame { role=writer chunk_size=524288 history=4 }
+        // carla_ws's rig (bond003): SimEgo is prototyped `ego`
+        stream t_dep_fl { role=reader from=ego.dep_fl chunk_size=1048576 history=4 }
+        stream t_dep_fr { role=reader from=ego.dep_fr chunk_size=1048576 history=4 }
+        stream t_dep_rl { role=reader from=ego.dep_rl chunk_size=1048576 history=4 }
+        stream t_dep_rr { role=reader from=ego.dep_rr chunk_size=1048576 history=4 }
+        stream t_sem_fl { role=reader from=ego.sem_fl chunk_size=524288  history=4 }
+        stream t_sem_fr { role=reader from=ego.sem_fr chunk_size=524288  history=4 }
+        stream t_sem_rl { role=reader from=ego.sem_rl chunk_size=524288  history=4 }
+        stream t_sem_rr { role=reader from=ego.sem_rr chunk_size=524288  history=4 }
     }
 }
