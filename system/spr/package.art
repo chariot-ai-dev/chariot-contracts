@@ -209,7 +209,12 @@ node atomic SprConsumer {
         receiver header_in requires SprFrameFeed
         server   stats     provides SprStatsIf
     }
-    params {
-        writer_instance : string = "/Spr_producer/grid"   // the WRITER's stream (hand-resolved)
+    rds {
+        // The producer's stream, named by its writer (artheia 3d2aa21 `from=`).
+        // In a PACKAGE lib the writer is keyed on its NODE name (spr_producer ->
+        // "/Spr_producer/grid"), not on the tester's prototype name, so `from`
+        // names the node; and the reader is not called `grid` too, because two
+        // streams of one name in a package emit grid_spec() twice.
+        stream frames { role=reader from=spr_producer.grid chunk_size=524288 history=4 }
     }
 }
