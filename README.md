@@ -2,10 +2,57 @@
 
 `.art` messages and interfaces ONLY (no nodes), imported by every component of the stack, so that components
 depend on contracts and never on each other (the user, 2026-11-13: "contracts in a new repo").
+The perception frame (the structured perception representation) keeps its own contract package, `spr`.
+The plan is perotheia-packages/carla_ws `docs/INTEGRATION.md`.
 
-Holds: the ego state, the trajectory, the behaviour command, the actuation command, the controller's
-diagnostics, the safety limits, the route; their frames and stamp conventions written once. The perception
-frame (the structured perception representation) keeps its own contract package, `spr`.
+## What it holds
 
-**Status: empty, to be scaffolded** (`theia init --kind package --name contracts`). The plan and the current
-interfaces are in perotheia-packages/carla_ws `docs/INTEGRATION.md`.
+| interface | message(s) | moved from (owner) | producer -> consumers |
+|---|---|---|---|
+| `EgoStateFeed` | `EgoState` | system.wayplan (bond004) | C1 SimEgo -> planner, controller, SprTruth, viz |
+| `TrajectoryFeed` | `Trajectory`, `TrajectoryPoint` (<= 80) | system.wayplan (bond004) | C5 TrajPlanner / TrajSource -> controller, viz |
+| `BehaviourFeed` | `BehaviourCmd`, `BehaviourKind` | system.wayplan (bond004) | BehaviourStub (Metis later) -> planner |
+| `AckermannCmdFeed` | `AckermannCmd` | system.carla (bond003) | C6 Controller -> C1 SimTick |
+
+Named, added when their producers define them: `ControlDiagnostics`, `Limits`, `Route`.
+
+The FRAMES and STAMP conventions are written once, in the header of `system/contracts/package.art`.
+
+## The wire name changes
+
+A pg group is keyed on the message's wire name: `system_wayplan_EgoState` becomes `system_contracts_EgoState`.
+The fields and their numbers are verbatim (the generated `.proto` is field-for-field the owners'), but a producer
+and its consumers must import the SAME package: they switch together, in one regeneration of the workspace.
+
+## Consuming it from a workspace
+
+```sh
+git submodule add https://github.com/perotheia-packages/contracts.git packages/contracts
+ln -s ../packages/contracts/system/contracts system/contracts
+```
+
+`MODULE.bazel`:
+
+```python
+bazel_dep(name = "contracts", version = "0.1.0")
+local_path_override(module_name = "contracts", path = "packages/contracts")
+```
+
+In the `.art`: `import system.contracts.*`. Regenerate the package first (its `.proto` and `src/lib` are
+generated, never committed), then the workspace:
+
+```sh
+(cd packages/contracts && artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts)
+```
+
+C++ links `@contracts//proto/system/contracts:contracts_proto` (the nanopb types,
+`system/contracts/contracts.pb.h`) and, for the enum aliases in `ara::contracts`, `@contracts//src/lib:contracts_lib`.
+
+## Its own check (I0)
+
+```sh
+source local_setup.sh
+artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts
+artheia parse system/system.art
+USE_BAZEL_VERSION=9.1.1 bazel test //test:wire_test     # every contract round-trips at its limits
+```

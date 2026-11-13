@@ -1,0 +1,153 @@
+// contracts — the driving stack's interfaces: `.art` messages and interfaces ONLY,
+// no nodes (the user, 2026-11-13). Every component imports system.contracts.*;
+// components depend on contracts, never on each other. The perception frame (SPR)
+// keeps its own contract package, system.spr.
+//
+// A pg group is keyed on the WIRE name (system_contracts_<Message>): a producer and
+// its consumers must import the SAME package. Moving a message here renames its
+// wire name, so producer and consumers switch together.
+//
+// ---- FRAMES (written once; every conversion lives in C1, the simulator adapter) --
+//   map        ENU: x east, y north, z up; heading/yaw CCW from +x. CARLA's
+//              left-handed frame is converted ONCE, in C1 (carla_ws SimTick/SimEgo).
+//   base_link  the REAR-AXLE centre at ground; x forward, y left, z up.
+//   movers     yaw relative to the ego (spr's SprMover; see system.spr).
+//   Exceptions, kept verbatim from the owner and marked at the field:
+//              AckermannCmd.steer is the ACTUATOR's convention (rad, + = right,
+//              CARLA's), not ENU.
+//
+// ---- STAMPS -------------------------------------------------------------------
+//   Every message carries the CAPTURE time of what it describes, in ns: sim time
+//   on CARLA, sensor time on the chair (fields *_ns / stamp_ns). Consumers predict
+//   from it. Wall-clock fields (EgoState.wall_ns, CLOCK_REALTIME) are MEASUREMENTS
+//   for latency, never the time base.
+//   Answering messages name what they answer (AckermannCmd.run/tick/frame = the
+//   EgoState it answers; Trajectory.tick = the EgoState it was planned from).
+//
+// ---- OWNERS (each contract was moved here verbatim, agreed with its owner) -------
+//   EgoState, Trajectory, BehaviourCmd   wayplan (bond004), from system.wayplan
+//   AckermannCmd                         carla_ws (bond003), from system.carla
+//   Named, defined when their producers exist: ControlDiagnostics (carla_ws
+//   Controller), Limits (the safety level), Route (the lane sequence).
+
+package system.contracts
+
+
+// ---- ego state (producer: C1 SimEgo; consumers: planner, controller, SprTruth, viz)
+message EgoState {
+    uint32 run                        // run index (one LoadWorld per run)
+    uint32 tick                       // tick index within the run, 0..
+    uint64 frame                      // CARLA frame of this state
+    uint64 sim_ns                     // simulation time, ns (snapshot)
+    double x
+    double y
+    double z
+    float  yaw_deg
+    float  speed                      // m/s, forward component
+    float  accel                      // m/s^2, forward component
+    float  steer                      // applied control steer, [-1, 1]
+    float  wheel_deg                  // front-left wheel steer angle, deg
+    float  throttle
+    float  brake
+    uint64 wall_ns                    // CLOCK_REALTIME when the client learned of
+                                      // this frame (latency from capture: a
+                                      // chunk's frame_id -> this wall time)
+}
+
+interface senderReceiver EgoStateFeed {
+    data EgoState state
+}
+
+
+// ---- trajectory (producer: C5 TrajPlanner / TrajSource; consumers: controller, viz)
+// Frame "map" = ENU (x east, y north, heading CCW from +x); x, y, heading at
+// the REAR-AXLE centre. The controller interpolates by sim time
+// (stamp_ns + time_from_start), never by index; it tracks the last
+// trajectory while fresh (stale 300 ms: hold speed + comfort decel; 1 s:
+// decel_max to a stop).
+message TrajectoryPoint {
+    double x
+    double y
+    double heading                    // rad, ENU, CCW from +x
+    double curvature                  // 1/m, signed (+ left)
+    double velocity                   // m/s along the path
+    double acceleration               // m/s^2 along the path
+    double time_from_start            // s, strictly increasing
+}
+
+message Trajectory {
+    uint64 stamp_ns                   // sim time of the state the plan starts from
+    uint32 sequence                   // the planner's cycle counter
+    uint32 run
+    uint32 tick                       // the EgoState.tick it was planned from
+    repeated TrajectoryPoint points [max_count:80]
+}
+
+interface senderReceiver TrajectoryFeed {
+    data Trajectory traj
+}
+
+
+// ---- the behaviour command (day0 step 2; metis-worlds road/docs/PLANNER.md 1) ----
+// The behaviour level decides WHAT (lane, go / yield, pace); the trajectory
+// level (TrajPlanner) decides HOW; the safety level caps. ONE command per
+// decision; a NEW seq is a new decision (a lane change is resolved once per
+// seq). Whatever the command, the planner never plans into an obstacle on its
+// path: KEEP still stops behind a parked car and follows a slower one (the
+// IDM against every obstacle ahead). Without any command the planner KEEPs.
+// Producer: the Metis road family (paused); BehaviourStub (a script) now.
+enum BehaviourKind {
+    KEEP         = 0     // keep the lane at v_target (0 = the lane's limit)
+    FOLLOW       = 1     // follow lead_id (0 = the nearest in the lane) at time_gap / min_gap
+    STOP_AT      = 2     // stop the front bumper min_gap before (x, y), projected on the lane
+    YIELD        = 3     // as STOP_AT at the yield line (x, y); the behaviour level releases
+                         // it with the next command when yield_id has passed
+    CHANGE_LEFT  = 4     // change to the same-direction lane on the left (lane map), then keep
+    CHANGE_RIGHT = 5
+}
+
+message BehaviourCmd {
+    uint64        stamp_ns            // sim time of the decision
+    uint32        seq                 // the decision counter
+    BehaviourKind kind
+    float         v_target            // m/s, a cap on the lane's limit (0 = the limit); every kind
+    uint32        lead_id             // FOLLOW: SprMover.id (0 = the nearest in the lane)
+    float         time_gap            // FOLLOW: s (0 = the planner's default, 1.5)
+    float         min_gap             // FOLLOW / STOP_AT / YIELD: m, bumper to target
+                                      // (0 = the defaults: 4.0 behind a car, 0.5 at a line)
+    double        x                   // STOP_AT / YIELD: the point, map ENU
+    double        y
+    uint32        yield_id            // YIELD: the mover yielded to (0 = any): the record
+    string        source [max_size:16]   // who decided ("stub", "metis.road")
+    string        reason [max_size:32]   // why, for the record
+}
+
+interface senderReceiver BehaviourFeed {
+    data BehaviourCmd cmd
+}
+
+
+// ---- actuation command (producer: C6 Controller; consumer: C1 SimTick)
+message AckermannCmd {
+    uint32 run
+    uint32 tick                       // the EgoState.tick this answers
+    uint64 frame                      // the EgoState.frame this answers
+    float  steer                      // rad, + = right (CARLA)
+    float  steer_speed                // rad/s
+    float  speed                      // m/s
+    float  accel                      // m/s^2
+    float  jerk                       // m/s^3
+    uint32 path                       // 0 = Ackermann (above: speed target,
+                                      //     accel = the magnitude limit);
+                                      // 1 = raw VehicleControl (throttle/brake);
+                                      // 2 = acceleration command: accel is the
+                                      //     SIGNED desired acceleration (the
+                                      //     controller owns the speed loop),
+                                      //     speed the target (stop logic)
+    float  throttle                   // path 1 only, [0, 1]
+    float  brake                      // path 1 only, [0, 1]
+}
+
+interface senderReceiver AckermannCmdFeed {
+    data AckermannCmd cmd
+}

@@ -1,0 +1,28 @@
+# GENERATED trees (gen-fc / gen-manifest / install output — never committed).
+# The scaffold's hand-written build shims + the WRITE-ONCE impl (handler bodies,
+# state structs — user-owned after first emit) ARE committed, so they are
+# re-included below and survive a fresh clone before any gen-fc.
+#
+# The tester app tree — pure codegen, regenerated every gen-fc.
+# The PACKAGE's generated tree lives under src/. Its lib/ + BUILD.bazel are pure
+# codegen (regen every gen-fc-lib). Its impl/ is WRITE-ONCE — the
+# user owns the handler bodies + state structs + that BUILD after first emit — so
+# src/impl/ is TRACKED (re-included) while src/lib/ is ignored.
+/src/lib/
+!/src/impl/
+# Proto: the .pb.{c,h} are BUILT by the nanopb genrule (never committed). The
+# .proto/.options are codegen too, but the hand-written shim BUILDs + the package's
+# self-contained proto BUILD are re-included so a fresh clone builds.
+/proto/*
+!/proto/BUILD.bazel
+!/proto/system/
+/proto/system/contracts/*
+!/proto/system/contracts/BUILD.bazel
+/install/
+/dist/
+/deploy/certs/
+/deploy/signing/
+MODULE.bazel.lock
+/bazel-*
+__pycache__/
+*.pyc

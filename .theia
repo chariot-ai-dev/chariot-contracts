@@ -1,0 +1,3 @@
+THEIA_ROOT=../../theia
+name=contracts
+kind=package
