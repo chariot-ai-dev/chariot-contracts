@@ -55,6 +55,19 @@ int main() {
         CHECK(roundtrip(system_contracts_AckermannCmd_fields, a, b, system_contracts_AckermannCmd_size));
         CHECK(b.tick == 41 && b.frame == 77 && b.path == 2 && b.steer == -0.1f);
     }
+    {   // PlanStatus with a full-length reason and signed fields
+        system_contracts_PlanStatus a = system_contracts_PlanStatus_init_zero, b;
+        a.stamp_ns = 5; a.sequence = 7; a.cmd = system_contracts_BehaviourKind_BehaviourKind_YIELD;
+        a.state = system_contracts_PlanState_PlanState_PLAN_OCP_FALLBACK;
+        a.limit = system_contracts_LimitKind_LimitKind_LIMIT_CROSSING;
+        a.change = system_contracts_ChangeState_ChangeState_CHANGE_REFUSED_NO_LANE;
+        a.lane = -3; a.yield_crossed = -1; a.change_target_lane = -1; a.lateral = -0.25f;
+        std::memset(a.reason, 'r', sizeof a.reason - 1);
+        CHECK(sizeof a.reason == 48);
+        CHECK(roundtrip(system_contracts_PlanStatus_fields, a, b, system_contracts_PlanStatus_size));
+        CHECK(b.lane == -3 && b.yield_crossed == -1 && b.change == a.change && b.state == a.state &&
+              std::strcmp(a.reason, b.reason) == 0);
+    }
     std::printf(fails ? "wire_test: %d FAILED\n" : "wire_test: all contracts round-trip\n", fails);
     return fails ? 1 : 0;
 }

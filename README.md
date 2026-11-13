@@ -12,6 +12,7 @@ The plan is perotheia-packages/carla_ws `docs/INTEGRATION.md`.
 | `EgoStateFeed` | `EgoState` | system.wayplan (bond004) | C1 SimEgo -> planner, controller, SprTruth, viz |
 | `TrajectoryFeed` | `Trajectory`, `TrajectoryPoint` (<= 80) | system.wayplan (bond004) | C5 TrajPlanner / TrajSource -> controller, viz |
 | `BehaviourFeed` | `BehaviourCmd`, `BehaviourKind` | system.wayplan (bond004) | BehaviourStub (Metis later) -> planner |
+| `PlanStatusFeed` | `PlanStatus`, `PlanState`, `LimitKind`, `ChangeState` | system.wayplan (bond004) | C5 TrajPlanner (one per Trajectory) -> behaviour, viz, tests |
 | `AckermannCmdFeed` | `AckermannCmd` | system.carla (bond003) | C6 Controller -> C1 SimTick |
 
 Named, added when their producers define them: `ControlDiagnostics`, `Limits`, `Route`.

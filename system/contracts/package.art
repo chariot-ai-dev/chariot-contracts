@@ -12,7 +12,10 @@
 //              left-handed frame is converted ONCE, in C1 (carla_ws SimTick/SimEgo).
 //   base_link  the REAR-AXLE centre at ground; x forward, y left, z up.
 //   movers     yaw relative to the ego (spr's SprMover; see system.spr).
-//   Exceptions, kept verbatim from the owner and marked at the field:
+//   Exceptions, kept verbatim from the owner (to be removed, not added to):
+//              EgoState x, y, z, yaw_deg are CARLA WORLD: UE, left-handed, the
+//              ACTOR ORIGIN, yaw in degrees CLOCKWISE. Every consumer converts
+//              (carla_to_enu_rear(x, y, yaw_deg, rear_offset)), not C1 (bond004).
 //              AckermannCmd.steer is the ACTUATOR's convention (rad, + = right,
 //              CARLA's), not ENU.
 //
@@ -25,7 +28,8 @@
 //   EgoState it answers; Trajectory.tick = the EgoState it was planned from).
 //
 // ---- OWNERS (each contract was moved here verbatim, agreed with its owner) -------
-//   EgoState, Trajectory, BehaviourCmd   wayplan (bond004), from system.wayplan
+//   EgoState, Trajectory, BehaviourCmd   wayplan (bond004), from system.wayplan (eab373b)
+//   PlanStatus                           wayplan (bond004), from system.wayplan (be48de7)
 //   AckermannCmd                         carla_ws (bond003), from system.carla
 //   Named, defined when their producers exist: ControlDiagnostics (carla_ws
 //   Controller), Limits (the safety level), Route (the lane sequence).
@@ -124,6 +128,71 @@ message BehaviourCmd {
 
 interface senderReceiver BehaviourFeed {
     data BehaviourCmd cmd
+}
+
+
+// ---- the planner's STATUS (day0 step 3; pascal's review of step 2) ---------
+// One per Trajectory (same stamp_ns / sequence): what the planner did with the
+// command and why. The planner never re-decides the behaviour; it REPORTS:
+// its refusals (a lane change with no gap: it keeps its lane), the yield state
+// (has yield_id crossed: the behaviour level releases the YIELD), and the
+// obstacle that limits the speed. Here until the contracts package exists.
+enum PlanState {
+    PLAN_OK           = 0   // the OCP's trajectory
+    PLAN_HOLD         = 1   // the run's start: v = 0 at the ego
+    PLAN_STANDSTILL   = 2   // the ego stands: the lane plan (no OCP at v = 0)
+    PLAN_OCP_FALLBACK = 3   // the OCP failed or left its reference: the lane plan
+    PLAN_LANE         = 4   // planner "lane": the lane plan by configuration
+}
+
+enum LimitKind {
+    LIMIT_NONE      = 0     // the lane's limit / the command's v_target only
+    LIMIT_LEAD      = 1     // a mover ahead on the path (follow / stop behind)
+    LIMIT_STATIC    = 2     // a static object on the path
+    LIMIT_STOP_LINE = 3     // a STOP_AT / YIELD point
+    LIMIT_CROSSING  = 4     // a mover crossing into the path
+}
+
+enum ChangeState {
+    CHANGE_NONE           = 0
+    CHANGE_ACTIVE         = 1   // started, moving to the target lane
+    CHANGE_DONE           = 2   // on the target lane
+    CHANGE_REFUSED_NO_GAP = 3   // no trajectory into the target lane is free of the
+                                // predicted movers: the lane is kept (re-checked each
+                                // cycle while the command stands)
+    CHANGE_REFUSED_NO_LANE = 4  // no same-direction lane on that side
+}
+
+message PlanStatus {
+    uint64      stamp_ns            // = the Trajectory's (sim time of the state planned from)
+    uint32      sequence            // = the Trajectory's
+    uint32      run
+    uint32      tick
+    uint32      cmd_seq             // the BehaviourCmd applied (0: none received: KEEP)
+    BehaviourKind cmd
+    PlanState   state
+    float       plan_ms             // wall time of the cycle
+    sint32      lane                // the lane map's lane the plan starts on
+    float       lateral             // the ego's offset from its lane centre, m (+ left)
+    LimitKind   limit               // what limits the speed now
+    uint32      limit_id            // its id (SprMover.id; static objects 100000 + id; 0 a line)
+    float       limit_gap           // m, the ego's front bumper to it along the path
+    float       limit_v             // m/s, its speed along the path
+    float       stop_margin_plan    // m, the plan's closest front bumper to the stop line (+ before)
+    float       stop_margin_ego     // m, the ego's front bumper to the stop line now (+ before)
+    uint32      yield_id            // YIELD: the mover yielded to
+    sint32      yield_crossed       // -1 not a YIELD / not seen, 0 not yet, 1 crossed
+    ChangeState change
+    sint32      change_target_lane  // -1: none
+    uint32      change_blocker      // the mover that refused the change
+    uint32      n_obstacles         // obstacles fresh this cycle
+    uint32      n_path              // of them on the path
+    uint32      n_inconsistent      // static objects over the ego's footprint (dropped)
+    string      reason [max_size:48]
+}
+
+interface senderReceiver PlanStatusFeed {
+    data PlanStatus status
 }
 
 
