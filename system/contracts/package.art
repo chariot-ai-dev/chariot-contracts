@@ -12,12 +12,7 @@
 //              left-handed frame is converted ONCE, in C1 (carla_ws SimTick/SimEgo).
 //   base_link  the REAR-AXLE centre at ground; x forward, y left, z up.
 //   movers     yaw relative to the ego (spr's SprMover; see system.spr).
-//   Exceptions, kept verbatim from the owner (to be removed, not added to):
-//              EgoState x, y, z, yaw_deg are CARLA WORLD: UE, left-handed, the
-//              ACTOR ORIGIN, yaw in degrees CLOCKWISE. Every consumer converts
-//              (carla_to_enu_rear(x, y, yaw_deg, rear_offset)), not C1 (bond004).
-//              AckermannCmd.steer is the ACTUATOR's convention (rad, + = right,
-//              CARLA's), not ENU.
+//   No exceptions: every pose, heading and steer in this package is ENU (+ left).
 //
 // ---- STAMPS -------------------------------------------------------------------
 //   Every message carries the CAPTURE time of what it describes, in ns: sim time
@@ -28,31 +23,37 @@
 //   EgoState it answers; Trajectory.tick = the EgoState it was planned from).
 //
 // ---- OWNERS (each contract was moved here verbatim, agreed with its owner) -------
-//   EgoState, Trajectory, BehaviourCmd   wayplan (bond004), from system.wayplan (eab373b)
-//   PlanStatus                           wayplan (bond004), from system.wayplan (be48de7)
-//   AckermannCmd                         carla_ws (bond003), from system.carla
-//   Named, defined when their producers exist: ControlDiagnostics (carla_ws
-//   Controller), Limits (the safety level), Route (the lane sequence).
+//   EgoState, Trajectory, BehaviourCmd   planner (was wayplan; bond004), from system.wayplan (eab373b)
+//   PlanStatus                           planner (bond004), from system.wayplan (be48de7)
+//   AckermannCmd, ControlDiagnostics     carla_ws (bond003), from system.carla (c01fa81, dd6ea80)
+//   Route                                planner (bond004), step 8
+//   Changed in the step 8 regen (pascal's rulings): EgoState to ENU rear axle
+//   (heading, steer + left; yaw_deg, wheel_deg gone), AckermannCmd.steer + left.
+//   Named, defined when their producers exist: Limits (the safety level).
 
 package system.contracts
 
 
 // ---- ego state (producer: C1 SimEgo; consumers: planner, controller, SprTruth, viz)
+// ENU "map", the REAR-AXLE centre at ground, converted ONCE in C1 (SimEgo /
+// SimTick / KinSim). The step 8 regen (pascal's ruling c; fields as bond003
+// proposed, bond004 agreed): heading replaces yaw_deg, steer is the measured
+// front-wheel angle (replaces the normalized control steer and wheel_deg), so a
+// stale consumer fails to compile instead of reading CARLA degrees.
 message EgoState {
     uint32 run                        // run index (one LoadWorld per run)
     uint32 tick                       // tick index within the run, 0..
     uint64 frame                      // CARLA frame of this state
-    uint64 sim_ns                     // simulation time, ns (snapshot)
-    double x
+    uint64 sim_ns                     // simulation time, ns (snapshot): the capture time
+    double x                          // m, ENU, the rear-axle centre
     double y
-    double z
-    float  yaw_deg
-    float  speed                      // m/s, forward component
-    float  accel                      // m/s^2, forward component
-    float  steer                      // applied control steer, [-1, 1]
-    float  wheel_deg                  // front-left wheel steer angle, deg
-    float  throttle
-    float  brake
+    double z                          // m, the ground under the rear axle
+    double heading                    // rad, ENU, CCW from +x
+    float  speed                      // m/s, along heading
+    float  accel                      // m/s^2, along heading
+    float  steer                      // rad at the front wheels, + = LEFT (measured)
+    float  throttle                   // [0, 1] as applied
+    float  brake                      // [0, 1] as applied
     uint64 wall_ns                    // CLOCK_REALTIME when the client learned of
                                       // this frame (latency from capture: a
                                       // chunk's frame_id -> this wall time)
@@ -161,6 +162,11 @@ enum ChangeState {
                                 // predicted movers: the lane is kept (re-checked each
                                 // cycle while the command stands)
     CHANGE_REFUSED_NO_LANE = 4  // no same-direction lane on that side
+    CHANGE_ABORTED        = 5   // a started change lost its gap: back to the origin lane,
+                                // change_blocker = the mover
+    CHANGE_ABORT_BLOCKED  = 6   // neither the target nor the origin trajectory is free:
+                                // the lane being entered is kept, braking to the limiting
+                                // mover; change_blocker = it
 }
 
 message PlanStatus {
@@ -196,12 +202,29 @@ interface senderReceiver PlanStatusFeed {
 }
 
 
+// ---- the route (bond004, step 8): the committed lane chain, a planner product
+// (it localizes on it and builds its reference along it every cycle). One per
+// Trajectory (same stamp_ns / sequence). Viz draws it from the lane-map file.
+message Route {
+    uint64 stamp_ns                   // = the Trajectory's
+    uint32 sequence                   // = the Trajectory's
+    repeated sint32 lanes [max_count:16]   // lane ids of the lane-map file, from the ego's lane on
+    double s_start                    // m, the ego's s on lanes[0]
+    sint32 target_lane                // a change's target lane, -1: none
+}
+
+interface senderReceiver RouteFeed {
+    data Route route
+}
+
+
 // ---- actuation command (producer: C6 Controller; consumer: C1 SimTick)
 message AckermannCmd {
     uint32 run
     uint32 tick                       // the EgoState.tick this answers
     uint64 frame                      // the EgoState.frame this answers
-    float  steer                      // rad, + = right (CARLA)
+    float  steer                      // rad at the front wheels, + = LEFT (ENU; was + right
+                                      // in system.carla: C1 negates it for CARLA)
     float  steer_speed                // rad/s
     float  speed                      // m/s
     float  accel                      // m/s^2
@@ -219,4 +242,38 @@ message AckermannCmd {
 
 interface senderReceiver AckermannCmdFeed {
     data AckermannCmd cmd
+}
+
+
+// ---- controller diagnostics (producer: C6 Controller; consumers: viz, tests)
+// The controller's diagnostics (INTEGRATION.md 3.4): what it tracked and how
+// well, per cycle; for viz and the tests. ENU "map", rear axle, like the
+// Trajectory. (Moved from system.carla, carla_ws day0 dd6ea80.)
+message ControlDiagnostics {
+    uint32 run
+    uint32 tick                       // the EgoState.tick answered
+    uint64 frame
+    uint64 sim_ns                     // the state's sim time
+    double x                          // the ego's rear axle, ENU
+    double y
+    double heading                    // rad, ENU
+    float  v                          // m/s
+    float  v_ref                      // the reference speed (by sim time)
+    float  a_ref                      // the reference acceleration
+    float  a_cmd                      // the commanded acceleration (after limits, jerk)
+    float  jerk_cmd                   // m/s^3, of a_cmd
+    float  steer                      // rad at the wheels, + left
+    float  lat_err                    // m, + = the path lies to the LEFT of the ego
+    float  head_err                   // rad, ego heading - path heading
+    float  speed_err                  // m/s, v - v_ref
+    double target_x                   // pure pursuit's target point, ENU
+    double target_y
+    float  lookahead                  // m
+    uint32 traj_sequence              // the trajectory tracked
+    uint32 traj_tick
+    uint32 stale                      // 0 fresh, 1 hold (> 300 ms), 2 stop (> 1 s)
+}
+
+interface senderReceiver ControlDiagnosticsFeed {
+    data ControlDiagnostics diag
 }

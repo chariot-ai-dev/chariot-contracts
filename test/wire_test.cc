@@ -23,9 +23,9 @@ int main() {
     {   // EgoState
         system_contracts_EgoState a = system_contracts_EgoState_init_zero, b;
         a.run = 3; a.tick = 41; a.frame = 123456789ULL; a.sim_ns = 9876543210ULL;
-        a.x = 1.5; a.y = -2.25; a.yaw_deg = 90.f; a.speed = 4.f; a.wall_ns = 1ULL << 62;
+        a.x = 1.5; a.y = -2.25; a.heading = 1.5707963; a.steer = 0.2f; a.speed = 4.f; a.wall_ns = 1ULL << 62;
         CHECK(roundtrip(system_contracts_EgoState_fields, a, b, system_contracts_EgoState_size));
-        CHECK(b.tick == 41 && b.frame == a.frame && b.sim_ns == a.sim_ns && b.x == 1.5 && b.wall_ns == a.wall_ns);
+        CHECK(b.tick == 41 && b.frame == a.frame && b.sim_ns == a.sim_ns && b.x == 1.5 && b.heading == a.heading && b.steer == 0.2f && b.wall_ns == a.wall_ns);
     }
     {   // Trajectory at its 80-point limit
         static system_contracts_Trajectory a = system_contracts_Trajectory_init_zero, b;
@@ -67,6 +67,19 @@ int main() {
         CHECK(roundtrip(system_contracts_PlanStatus_fields, a, b, system_contracts_PlanStatus_size));
         CHECK(b.lane == -3 && b.yield_crossed == -1 && b.change == a.change && b.state == a.state &&
               std::strcmp(a.reason, b.reason) == 0);
+    }
+    {   // Route at its 16-lane limit, ControlDiagnostics, ChangeState's appended values
+        system_contracts_Route a = system_contracts_Route_init_zero, b;
+        a.stamp_ns = 9; a.lanes_count = 16;
+        for (int i = 0; i < 16; ++i) a.lanes[i] = -i;
+        a.target_lane = -1; a.s_start = 12.5;
+        CHECK(roundtrip(system_contracts_Route_fields, a, b, system_contracts_Route_size));
+        CHECK(b.lanes_count == 16 && b.lanes[15] == -15 && b.target_lane == -1);
+        system_contracts_ControlDiagnostics c = system_contracts_ControlDiagnostics_init_zero, d;
+        c.tick = 3; c.lat_err = -0.1f; c.stale = 2; c.target_x = 100.25;
+        CHECK(roundtrip(system_contracts_ControlDiagnostics_fields, c, d, system_contracts_ControlDiagnostics_size));
+        CHECK(d.tick == 3 && d.stale == 2 && d.target_x == 100.25);
+        CHECK(system_contracts_ChangeState_ChangeState_CHANGE_ABORT_BLOCKED == 6);
     }
     std::printf(fails ? "wire_test: %d FAILED\n" : "wire_test: all contracts round-trip\n", fails);
     return fails ? 1 : 0;

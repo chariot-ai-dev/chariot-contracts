@@ -9,13 +9,17 @@ The plan is perotheia-packages/carla_ws `docs/INTEGRATION.md`.
 
 | interface | message(s) | moved from (owner) | producer -> consumers |
 |---|---|---|---|
-| `EgoStateFeed` | `EgoState` | system.wayplan (bond004) | C1 SimEgo -> planner, controller, SprTruth, viz |
-| `TrajectoryFeed` | `Trajectory`, `TrajectoryPoint` (<= 80) | system.wayplan (bond004) | C5 TrajPlanner / TrajSource -> controller, viz |
-| `BehaviourFeed` | `BehaviourCmd`, `BehaviourKind` | system.wayplan (bond004) | BehaviourStub (Metis later) -> planner |
-| `PlanStatusFeed` | `PlanStatus`, `PlanState`, `LimitKind`, `ChangeState` | system.wayplan (bond004) | C5 TrajPlanner (one per Trajectory) -> behaviour, viz, tests |
+| `EgoStateFeed` | `EgoState` | system.wayplan, now planner (bond004) | C1 SimEgo -> planner, controller, SprTruth, viz |
+| `TrajectoryFeed` | `Trajectory`, `TrajectoryPoint` (<= 80) | system.wayplan, now planner (bond004) | C5 TrajPlanner / TrajSource -> controller, viz |
+| `BehaviourFeed` | `BehaviourCmd`, `BehaviourKind` | system.wayplan, now planner (bond004) | BehaviourStub (Metis later) -> planner |
+| `PlanStatusFeed` | `PlanStatus`, `PlanState`, `LimitKind`, `ChangeState` | system.wayplan, now planner (bond004) | C5 TrajPlanner (one per Trajectory) -> behaviour, viz, tests |
+| `RouteFeed` | `Route` (<= 16 lanes) | new, planner (bond004) | C5 TrajPlanner (one per Trajectory) -> viz |
+| `ControlDiagnosticsFeed` | `ControlDiagnostics` | system.carla (bond003) | C6 Controller -> viz, tests |
 | `AckermannCmdFeed` | `AckermannCmd` | system.carla (bond003) | C6 Controller -> C1 SimTick |
 
-Named, added when their producers define them: `ControlDiagnostics`, `Limits`, `Route`.
+Named, added when its producer defines it: `Limits`.
+
+Step 8 (pascal's rulings): EgoState is ENU at the rear axle (`heading` rad, `steer` rad + left; `yaw_deg`, `wheel_deg` gone), converted once in C1; AckermannCmd.steer is + left.
 
 The FRAMES and STAMP conventions are written once, in the header of `system/contracts/package.art`.
 
