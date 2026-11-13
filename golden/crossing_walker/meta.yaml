@@ -1,0 +1,38 @@
+version: 1
+host: pascal
+instance: 3
+workspace: /home/axadmin/repo/perotheia-packages/carla_ws
+started_wall_ns: 1794575582494922613
+tipc:
+- system_contracts_AckermannCmd
+- system_contracts_BehaviourCmd
+- system_contracts_ControlDiagnostics
+- system_contracts_EgoState
+- system_contracts_PlanStatus
+- system_contracts_Trajectory
+interfaces:
+  system_contracts_EgoState:
+    interface: EgoStateFeed
+    message: EgoState
+    art_package: system.contracts
+  system_contracts_Trajectory:
+    interface: TrajectoryFeed
+    message: Trajectory
+    art_package: system.contracts
+  system_contracts_AckermannCmd:
+    interface: AckermannCmdFeed
+    message: AckermannCmd
+    art_package: system.contracts
+  system_contracts_BehaviourCmd:
+    interface: BehaviourFeed
+    message: BehaviourCmd
+    art_package: system.contracts
+  system_contracts_PlanStatus:
+    interface: PlanStatusFeed
+    message: PlanStatus
+    art_package: system.contracts
+  system_contracts_ControlDiagnostics:
+    interface: ControlDiagnosticsFeed
+    message: ControlDiagnostics
+    art_package: system.contracts
+rds: []

@@ -63,8 +63,8 @@ def test_each_rule_is_caught(tmp_path):
         ("AckermannCmd", 2, {"path": 7}, "AckermannCmd.range_path"),
         ("Trajectory", 1, {"stamp_ns": 123}, "Trajectory.stamp_is_state"),
         ("ControlDiagnostics", 1, {"stale": 4}, "ControlDiagnostics.range_stale"),
-        ("ControlDiagnostics", 1, {"traj_sequence": 77}, "ControlDiagnostics.answers_trajectory"),
-        ("PlanStatus", 1, {"sequence": 99}, "PlanStatus.answers_trajectory"),
+        ("PlanStatus", 1, {"stamp_ns": 7}, "PlanStatus.answers_trajectory"),
+        ("PlanStatus", 1, {"cmd": "BehaviourKind_SIDEWAYS"}, "PlanStatus.enum_cmd"),
         ("PlanStatus", 1, {"change": "CHANGE_SIDEWAYS"}, "PlanStatus.enum_change"),
         ("Route", 1, {"lanes": []}, "Route.lanes_count"),
     ]
@@ -73,6 +73,32 @@ def test_each_rule_is_caught(tmp_path):
             f.unlink()
         r = _broken(tmp_path, msg, i, **patch)
         assert rule in r.n, (rule, dict(r.n), r.lines)
+
+
+def test_answers_inside_the_span_only(tmp_path):
+    """The tap's groups start a few ticks apart: an answer to a state outside the
+    recorded span is not checked; a missing one inside it is a violation."""
+    rec = _lap(tmp_path)
+    rec["AckermannCmd"].append(dict(rec["AckermannCmd"][-1], tick=25, frame=125))   # after the last state
+    rec["ControlDiagnostics"][2]["traj_sequence"] = 77                            # after the last trajectory
+    _write(tmp_path, "AckermannCmd", rec["AckermannCmd"])
+    _write(tmp_path, "ControlDiagnostics", rec["ControlDiagnostics"])
+    assert check.check(tmp_path).ok
+    del rec["Trajectory"][4]                       # sequence 4 now missing inside the span
+    rec["ControlDiagnostics"][2]["traj_sequence"] = 4
+    _write(tmp_path, "Trajectory", rec["Trajectory"])
+    _write(tmp_path, "ControlDiagnostics", rec["ControlDiagnostics"])
+    r = check.check(tmp_path)
+    assert "ControlDiagnostics.answers_trajectory" in r.n and "PlanStatus.answers_trajectory" in r.n
+
+
+def test_prefixed_enum_names_are_accepted(tmp_path):
+    rec = _lap(tmp_path)
+    for m in rec["PlanStatus"]:
+        m.update(cmd="BehaviourKind_KEEP", state="PlanState_PLAN_HOLD", limit="LimitKind_LIMIT_NONE",
+                 change="ChangeState_CHANGE_ABORT_BLOCKED")
+    _write(tmp_path, "PlanStatus", rec["PlanStatus"])
+    assert check.check(tmp_path).ok
 
 
 def test_time_from_start_and_nan(tmp_path):

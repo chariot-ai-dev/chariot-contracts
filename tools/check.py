@@ -3,7 +3,7 @@
 
     python3 tools/check.py <recording dir> [--json]
 
-Reads the decoded `msg` of every system_contracts_<Msg>.jsonl the tap wrote (no
+Reads the decoded `msg` of every system_contracts_<Msg>.jsonl (or .jsonl.gz) the tap wrote (no
 proto needed) and checks each contract's rules, written from the package header:
 
 - every field finite; enums known;
@@ -60,10 +60,15 @@ class Report:
 
 def load(d: Path, msg: str) -> "list[dict] | None":
     f = d / f"system_contracts_{msg}.jsonl"
-    if not f.is_file():
+    if f.is_file():
+        text = f.read_text()
+    elif f.with_suffix(".jsonl.gz").is_file():      # a committed golden is gzipped
+        import gzip
+        text = gzip.decompress(f.with_suffix(".jsonl.gz").read_bytes()).decode()
+    else:
         return None
     out = []
-    for line in f.read_text().splitlines():
+    for line in text.splitlines():
         if line.strip():
             rec = json.loads(line)
             m = rec.get("msg") or {}
@@ -110,6 +115,9 @@ def _range(r, c, i, m, k, lo, hi) -> None:
 
 def _enum(r, c, i, m, k, kind) -> None:
     v = m.get(k)
+    # The generated proto names a value <Enum>_<VALUE> (artheia's lowering): accept both.
+    if isinstance(v, str) and v.startswith(kind + "_"):
+        v = v[len(kind) + 1:]
     if v is not None and v not in ENUMS[kind] and not (isinstance(v, int) and v == 0):
         r.bad(c, f"enum_{k}", i, f"{k} = {v!r} is not a {kind}")
 
@@ -118,6 +126,23 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
     r = Report(max_per_rule)
     ego, traj = load(d, "EgoState"), load(d, "Trajectory")
     ego_by = {(int(m.get("run", 0)), int(m.get("tick", 0))): m for m in ego or []}
+    # The recorded span per run: an answer to a state just before the recording
+    # started (or after it stopped) cannot be checked, the tap's groups start and
+    # stop a few ticks apart. Only answers INSIDE the span must find their state.
+    ego_span: dict[int, tuple[int, int]] = {}
+    for m in ego or []:
+        run, t = int(m.get("run", 0)), int(m.get("tick", 0))
+        lo, hi = ego_span.get(run, (t, t))
+        ego_span[run] = (min(lo, t), max(hi, t))
+    seqs = [int(m.get("sequence", 0)) for m in traj or []]
+    traj_span = (min(seqs), max(seqs)) if seqs else (0, -1)
+
+    def in_ego_span(m) -> bool:
+        lo, hi = ego_span.get(int(m.get("run", 0)), (1, 0))
+        return lo <= int(m.get("tick", 0)) <= hi
+
+    def in_traj_span(seq: int) -> bool:
+        return traj_span[0] <= seq <= traj_span[1]
     traj_by = {(int(m.get("stamp_ns", 0)), int(m.get("sequence", 0))) for m in traj or []}
     traj_seq = {int(m.get("sequence", 0)) for m in traj or []}
 
@@ -135,7 +160,7 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
             last_tick[run] = t
 
     def answers_ego(c: str, i: int, m: dict) -> None:
-        if ego is None:
+        if ego is None or not in_ego_span(m):
             return
         e = ego_by.get((int(m.get("run", 0)), int(m.get("tick", 0))))
         if e is None:
@@ -158,7 +183,7 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
                 if not -PI <= p.get("heading", 0) <= PI:
                     r.bad("Trajectory", "range_heading", i, f"point {j} heading {p.get('heading')}")
                     break
-            if ego is not None:
+            if ego is not None and in_ego_span(m):
                 e = ego_by.get((int(m.get("run", 0)), int(m.get("tick", 0))))
                 if e is None:
                     r.bad("Trajectory", "answers_ego", i, f"tick {m.get('tick', 0)} is no recorded EgoState")
@@ -187,7 +212,8 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
             if int(m.get("stale", 0)) not in (0, 1, 2):
                 r.bad("ControlDiagnostics", "range_stale", i, f"stale {m.get('stale')}")
             answers_ego("ControlDiagnostics", i, m)
-            if traj is not None and m.get("traj_sequence") and int(m["traj_sequence"]) not in traj_seq:
+            if (traj is not None and m.get("traj_sequence") and in_traj_span(int(m["traj_sequence"]))
+                    and int(m["traj_sequence"]) not in traj_seq):
                 r.bad("ControlDiagnostics", "answers_trajectory", i,
                       f"traj_sequence {m['traj_sequence']} is no recorded Trajectory")
 
@@ -199,7 +225,8 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
         for i, m in enumerate(ms):
             for k, kind in zip(extra, ("BehaviourKind", "PlanState", "LimitKind", "ChangeState")):
                 _enum(r, name, i, m, k, kind)
-            if traj is not None and (int(m.get("stamp_ns", 0)), int(m.get("sequence", 0))) not in traj_by:
+            if (traj is not None and in_traj_span(int(m.get("sequence", 0)))
+                    and (int(m.get("stamp_ns", 0)), int(m.get("sequence", 0))) not in traj_by):
                 r.bad(name, "answers_trajectory", i,
                       f"(stamp_ns {m.get('stamp_ns')}, sequence {m.get('sequence')}) is no recorded Trajectory")
             if name == "Route":
