@@ -381,6 +381,8 @@ node atomic SprTruth {
         enabled     : bool   = false
         lift        : string = "gather"  // gather: cell -> pixel through per-camera tables (step 4);
                                          // scatter: pixel -> cell (step 3)
+        timing_log    : string = ""      // "" = off; else a CSV per frame: the wall time of each stage
+                                         //   (capture, first/last chunk, movers, render, publish)
         compare_dir   : string = ""      // "" = off; else every compare_every-th frame is ALSO
         compare_every : uint32 = 0       //   rendered by the other lift, both written as recordings
                                          //   <compare_dir>/{scatter,gather} (before / after)
@@ -410,5 +412,46 @@ node atomic SprTruth {
         stream t_sem_fr { role=reader from=ego.sem_fr chunk_size=524288  history=4 }
         stream t_sem_rl { role=reader from=ego.sem_rl chunk_size=524288  history=4 }
         stream t_sem_rr { role=reader from=ego.sem_rr chunk_size=524288  history=4 }
+    }
+}
+
+// I1 (carla_ws docs/INTEGRATION.md 4): the truth producer tested alone, on RECORDED
+// rig streams. The rig recorder writes raw RDS chunks (FrameDescriptor + payload)
+// of any camera streams, with their arrival time, plus the SprMoverSet feed:
+//   <out_dir>/<stream>.bin   records {u64 rx_wall_ns, u32 bytes, u32 0} + the chunk
+//   <out_dir>/mover_sets.jsonl  {"rx_wall_ns", "frame", "stamp_ns", "wall_ns", "movers": [[15 numbers]..]}
+// It runs where the streams and the feed live (the simulator's stack).
+node atomic SprRigRecorder {
+    tipc type=0xd0170007 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprG"
+    ports {
+        receiver mover_in requires SprMoverFeed
+        server   run      provides SprRunIf
+    }
+    params {
+        out_dir : string = ""      // "" = idle
+        streams : string = "/Ego/dep_fl,/Ego/dep_fr,/Ego/dep_rl,/Ego/dep_rr,/Ego/sem_fl,/Ego/sem_fr,/Ego/sem_rl,/Ego/sem_rr"
+    }
+}
+
+// ... and the rig replayer plays such a recording back on the SAME stream names
+// (hand-resolved writers), each chunk at its recorded arrival time relative to the
+// first, and the mover sets at theirs with wall_ns moved into the replay's clock.
+// No simulator may publish those streams at the same time.
+node atomic SprRigReplayer {
+    tipc type=0xd0170008 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprH"
+    ports {
+        sender mover_out provides SprMoverFeed
+        server run       provides SprRunIf
+    }
+    params {
+        in_dir         : string = ""     // "" = idle
+        start_delay_ms : uint32 = 2000
+        min_members    : uint32 = 1      // receivers of the mover feed to wait for (10 s at most)
     }
 }
