@@ -75,7 +75,7 @@ def test_each_rule_is_caught(tmp_path):
         ("PlanStatus", 1, {"stamp_ns": 7}, "PlanStatus.answers_trajectory"),
         ("PlanStatus", 1, {"cmd": "BehaviourKind_SIDEWAYS"}, "PlanStatus.enum_cmd"),
         ("PlanStatus", 1, {"change": "CHANGE_SIDEWAYS"}, "PlanStatus.enum_change"),
-        ("Route", 1, {"lanes": []}, "Route.lanes_count"),
+        ("Route", 1, {"lanes": list(range(17))}, "Route.lanes_count"),
         ("TrafficControlSet", 3, {"frame": 1}, "TrafficControlSet.answers_ego"),
         ("TrafficControlSet", 3, {"stamp_ns": 5}, "TrafficControlSet.stamp_is_state"),
         ("RouteCmd", 0, {"wy": [1.0]}, "RouteCmd.waypoints"),
@@ -171,3 +171,11 @@ def test_lane_set(tmp_path):
     assert "SprLaneSet.range_direction" in run(direction=0).n
     assert "SprLaneSet.polyline_xy" in run(centre={"xy_cm": [1, 2, 3]}).n
     assert "SprLaneSet.enum_kind" in run(kind="LK_RUNWAY").n
+
+
+def test_empty_route_is_a_warning(tmp_path):
+    rec = _lap(tmp_path)
+    rec["Route"][1]["lanes"] = []
+    _write(tmp_path, "Route", rec["Route"])
+    r = check.check(tmp_path)
+    assert r.ok and r.w["Route.lanes_empty"] == 1

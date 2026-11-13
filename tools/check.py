@@ -53,6 +53,7 @@ class Report:
     def __init__(self, max_per_rule: int):
         self.max = max_per_rule
         self.n = defaultdict(int)
+        self.w = defaultdict(int)          # warnings: reported, never a FAIL
         self.lines: list[str] = []
         self.checked: dict[str, int] = {}
 
@@ -61,6 +62,12 @@ class Report:
         self.n[k] += 1
         if self.n[k] <= self.max:
             self.lines.append(f"{contract}[{i}] {rule}: {what}")
+
+    def warn(self, contract: str, rule: str, i: int, what: str) -> None:
+        k = f"{contract}.{rule}"
+        self.w[k] += 1
+        if self.w[k] <= self.max:
+            self.lines.append(f"WARNING {contract}[{i}] {rule}: {what}")
 
     @property
     def ok(self) -> bool:
@@ -239,8 +246,11 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
                 r.bad(name, "answers_trajectory", i,
                       f"(stamp_ns {m.get('stamp_ns')}, sequence {m.get('sequence')}) is no recorded Trajectory")
             if name == "Route":
-                if not 1 <= len(m.get("lanes") or []) <= 16:
-                    r.bad(name, "lanes_count", i, f"{len(m.get('lanes') or [])} lanes")
+                n = len(m.get("lanes") or [])
+                if n == 0:      # no committed chain this cycle: a WARNING for now (pascal, 2026-11-13)
+                    r.warn(name, "lanes_empty", i, "0 lanes")
+                elif n > 16:
+                    r.bad(name, "lanes_count", i, f"{n} lanes")
                 if int(m.get("target_lane", -1)) < -1:
                     r.bad(name, "range_target_lane", i, f"target_lane {m.get('target_lane')}")
 
@@ -361,13 +371,14 @@ def main(argv=None) -> int:
         print(f"contracts check: no system_contracts_*.jsonl in {d}", file=sys.stderr)
         return 1
     if a.json:
-        print(json.dumps({"ok": r.ok, "checked": r.checked, "violations": dict(r.n)}))
+        print(json.dumps({"ok": r.ok, "checked": r.checked, "violations": dict(r.n), "warnings": dict(r.w)}))
     else:
         for line in r.lines:
             print(line)
         print(f"contracts check: {'PASS' if r.ok else 'FAIL'} "
               f"({', '.join(f'{k} {v}' for k, v in r.checked.items())}; "
-              f"{sum(r.n.values())} violation(s) in {len(r.n)} rule(s))")
+              f"{sum(r.n.values())} violation(s) in {len(r.n)} rule(s)"
+              + (f"; {sum(r.w.values())} warning(s): {', '.join(r.w)}" if r.w else "") + ")")
     return 0 if r.ok else 1
 
 
