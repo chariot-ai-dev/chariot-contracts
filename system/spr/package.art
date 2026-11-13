@@ -381,6 +381,10 @@ node atomic SprTruth {
         enabled     : bool   = false
         lift        : string = "gather"  // gather: cell -> pixel through per-camera tables (step 4);
                                          // scatter: pixel -> cell (step 3)
+        rig_prefix    : string = ""      // "" = read the generated /Ego/<s> streams (from=ego.<s>);
+                                         //   else "/<prefix>/<s>" (I1 replay beside a live simulator)
+        movers_expected : bool = false   // a mover source exists (carla_ws): vehicles and persons are
+                                         //   never static objects, also before its first set
         timing_log    : string = ""      // "" = off; else a CSV per frame: the wall time of each stage
                                          //   (capture, first/last chunk, movers, render, publish)
         compare_dir   : string = ""      // "" = off; else every compare_every-th frame is ALSO
@@ -453,5 +457,7 @@ node atomic SprRigReplayer {
         in_dir         : string = ""     // "" = idle
         start_delay_ms : uint32 = 2000
         min_members    : uint32 = 1      // receivers of the mover feed to wait for (10 s at most)
+        stream_prefix  : string = ""     // "" = the recorded names; else the first segment replaced
+                                         //   ("/Ego/dep_fl" -> "/<prefix>/dep_fl")
     }
 }
