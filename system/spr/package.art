@@ -268,8 +268,8 @@ message SprLaneSet {
     float      ego_heading_rad          // base_link's heading relative to ego_lane's tangent, + left
     float      ahead_m                  // the window used: 60
     float      behind_m                 //                  20
-    repeated SprLane         lanes       [max_count:16]
-    repeated SprLaneBoundary boundaries  [max_count:24]
+    repeated SprLane         lanes       [max_count:32]
+    repeated SprLaneBoundary boundaries  [max_count:32]
     repeated SprStopLine     stop_lines  [max_count:8]
     repeated SprCrosswalk    crosswalks  [max_count:8]
 }
