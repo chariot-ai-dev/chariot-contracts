@@ -494,6 +494,8 @@ node atomic SprTruth {
     }
     params {
         enabled     : bool   = false
+        wake        : bool   = true     // woken by the RDS readers (StreamReader::OnData, theia 3dab5f7); false = the
+                                        //   2 ms poll of steps 3-7 (kept for the before/after measure)
         lanes_file  : string = ""       // "" = no lanes: boundaries are not checked against kerbs; else <town>.lanes:
                                         //   a boundary piece within 0.3 m of a lane kerb is dropped (the lanes own it)
         lift        : string = "gather"  // gather: cell -> pixel through per-camera tables (step 4);
