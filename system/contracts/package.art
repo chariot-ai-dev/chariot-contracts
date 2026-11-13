@@ -27,6 +27,9 @@
 //   PlanStatus                           planner (bond004), from system.wayplan (be48de7)
 //   AckermannCmd, ControlDiagnostics     carla_ws (bond003), from system.carla (c01fa81, dd6ea80)
 //   Route                                planner (bond004), step 8
+//   RouteCmd, TrafficControlSet          bond004's text (G3, G1), pascal's ruling 2026-11-13;
+//                                        TrafficControlSet merged with bond003's producer fields
+//   BehaviourKind PASS_OPPOSITE          G5, pascal's ruling 2026-11-13
 //   Changed in the step 8 regen (pascal's rulings): EgoState to ENU rear axle
 //   (heading, steer + left; yaw_deg, wheel_deg gone), AckermannCmd.steer + left.
 //   Named, defined when their producers exist: Limits (the safety level).
@@ -109,6 +112,10 @@ enum BehaviourKind {
                          // it with the next command when yield_id has passed
     CHANGE_LEFT  = 4     // change to the same-direction lane on the left (lane map), then keep
     CHANGE_RIGHT = 5
+    PASS_OPPOSITE = 6    // G5 (pascal's ruling, 2026-11-13): pass lead_id (0 = the nearest
+                         // blocker in the lane) through the OPPOSITE-direction lane on the
+                         // left, then back to the origin lane; not a CHANGE_LEFT (that one
+                         // only takes a same-direction lane)
 }
 
 message BehaviourCmd {
@@ -215,6 +222,85 @@ message Route {
 
 interface senderReceiver RouteFeed {
     data Route route
+}
+
+
+// ---- the route COMMAND (bond004, G3; verbatim): the route the planner is asked to
+// follow, an INPUT. Route above is the planner's OUTPUT (its committed lane chain): a
+// harness publishing Route would feed the planner its own output, hence a separate
+// message. Producer: the harness (bond003 Scenario / bond007 acceptance) from the
+// scenario's route; consumer: TrajPlanner (waypoints -> lanes on its own lane map, else
+// the turns at each fork, else its junction policy).
+enum RouteTurn {
+    TURN_STRAIGHT = 0
+    TURN_LEFT     = 1
+    TURN_RIGHT    = 2
+}
+
+message RouteCmd {
+    uint64 stamp_ns                   // sim time of the decision
+    uint32 seq                        // a new route = a new seq
+    repeated double wx [max_count:64] // map ENU (the harness converts CARLA's route: x, -y),
+    repeated double wy [max_count:64] // in driving order
+    repeated RouteTurn turns [max_count:32]   // OR/AND the turn per junction, in order
+    string source [max_size:16]
+}
+
+interface senderReceiver RouteCmdFeed {
+    data RouteCmd route
+}
+
+
+// ---- traffic controls (G1; pascal's ruling 2026-11-13): CARLA's OWN traffic-light /
+// stop-sign state as TRUTH, no perception. bond004's TrafficControlSet verbatim, merged
+// with what bond003 produces from bond001's TrafficSignals draft (marked "merged").
+// Producer: C1 SimTick (stop waypoints cached at spawn, state + elapsed time from the
+// world snapshot); consumer: TrajPlanner (a stop line on its path: red, or yellow when
+// it can stop at <= its comfort decel; a stop sign: stop, hold 1 s at standstill, go).
+// One set per EgoState tick, even when empty (like SprMoverSet).
+enum ControlKind {
+    CTRL_LIGHT      = 0
+    CTRL_STOP_SIGN  = 1
+    CTRL_YIELD_SIGN = 2
+}
+
+enum LightState {
+    LIGHT_UNKNOWN = 0               // also every sign (lights only)
+    LIGHT_RED     = 1
+    LIGHT_YELLOW  = 2
+    LIGHT_GREEN   = 3
+    LIGHT_OFF     = 4
+}
+
+message TrafficControl {
+    uint32 id                         // CARLA actor id
+    ControlKind kind
+    LightState state                  // lights only
+    float  time_in_state              // s, lights (CARLA's elapsed time)
+    repeated double stop_x [max_count:8]   // map ENU: the stop line, one point per affected
+    repeated double stop_y [max_count:8]   // lane (CARLA GetStopWaypoints / a sign's trigger volume)
+    // merged (bond003 produces them):
+    float  remaining_s                // s until the light changes; -1: unknown, frozen, or a sign
+    repeated sint32 stop_road [max_count:8]   // OpenDRIVE road / lane of each stop point,
+    repeated sint32 stop_lane [max_count:8]   // in stop_x's order
+    float  distance                   // m along the ego's path (its Route when one is in, else its
+                                      // lane, the straightest branch at junctions), rear axle ->
+                                      // this control's stop line on that path; -1: not on the path
+    bool   affects_ego                // the ego is in its trigger volume (vehicle.get_traffic_light())
+}
+
+message TrafficControlSet {
+    uint64 stamp_ns                   // sim time
+    uint64 frame
+    repeated TrafficControl controls [max_count:32]   // within a range of the ego (a SimTick
+                                      // param, ~150 m), nearest first by distance (-1 last)
+    // merged: the EgoState this set belongs to (the checker links them)
+    uint32 run
+    uint32 tick
+}
+
+interface senderReceiver TrafficControlFeed {
+    data TrafficControlSet set
 }
 
 

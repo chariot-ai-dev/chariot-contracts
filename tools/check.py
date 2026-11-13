@@ -32,7 +32,10 @@ from pathlib import Path
 PI = math.pi + 1e-6
 STEER_MAX = 1.2          # rad at the front wheels; any vehicle of the stack is well inside
 ENUMS = {
-    "BehaviourKind": {"KEEP", "FOLLOW", "STOP_AT", "YIELD", "CHANGE_LEFT", "CHANGE_RIGHT"},
+    "BehaviourKind": {"KEEP", "FOLLOW", "STOP_AT", "YIELD", "CHANGE_LEFT", "CHANGE_RIGHT", "PASS_OPPOSITE"},
+    "RouteTurn": {"TURN_STRAIGHT", "TURN_LEFT", "TURN_RIGHT"},
+    "ControlKind": {"CTRL_LIGHT", "CTRL_STOP_SIGN", "CTRL_YIELD_SIGN"},
+    "LightState": {"LIGHT_UNKNOWN", "LIGHT_RED", "LIGHT_YELLOW", "LIGHT_GREEN", "LIGHT_OFF"},
     "PlanState": {"PLAN_OK", "PLAN_HOLD", "PLAN_STANDSTILL", "PLAN_OCP_FALLBACK", "PLAN_LANE"},
     "LimitKind": {"LIMIT_NONE", "LIMIT_LEAD", "LIMIT_STATIC", "LIMIT_STOP_LINE", "LIMIT_CROSSING"},
     "ChangeState": {"CHANGE_NONE", "CHANGE_ACTIVE", "CHANGE_DONE", "CHANGE_REFUSED_NO_GAP",
@@ -243,6 +246,58 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
             _enum(r, "BehaviourCmd", i, m, "kind", "BehaviourKind")
             if int(m.get("seq", 0)) < last:
                 r.bad("BehaviourCmd", "seq_monotonic", i, f"seq {m.get('seq')} < {last}")
+            last = int(m.get("seq", 0))
+
+    # G1: one TrafficControlSet per EgoState tick, CARLA's truth.
+    tcs = load(d, "TrafficControlSet")
+    if tcs is not None:
+        _common(r, "TrafficControlSet", tcs, "stamp_ns")
+        for i, m in enumerate(tcs):
+            answers_ego("TrafficControlSet", i, m)
+            if ego is not None and in_ego_span(m):
+                e = ego_by.get((int(m.get("run", 0)), int(m.get("tick", 0))))
+                if e is not None and int(m.get("stamp_ns", 0)) != int(e.get("sim_ns", 0)):
+                    r.bad("TrafficControlSet", "stamp_is_state", i,
+                          f"stamp_ns {m.get('stamp_ns')} != EgoState sim_ns {e.get('sim_ns')}")
+            cs = m.get("controls") or []
+            if len(cs) > 32:
+                r.bad("TrafficControlSet", "controls_count", i, f"{len(cs)} controls")
+            # nearest first: the on-path controls ascending by distance, then the -1s
+            ds = [float(c.get("distance", 0)) for c in cs]
+            k = next((j for j, x in enumerate(ds) if x == -1), len(ds))
+            if ds[:k] != sorted(ds[:k]) or any(x != -1 for x in ds[k:]):
+                r.bad("TrafficControlSet", "nearest_first", i, f"distances {ds} (want ascending, -1 last)")
+            for j, c in enumerate(cs):
+                _enum(r, "TrafficControlSet", i, c, "kind", "ControlKind")
+                _enum(r, "TrafficControlSet", i, c, "state", "LightState")
+                n = len(c.get("stop_x") or [])
+                if not 1 <= n <= 8 or len(c.get("stop_y") or []) != n:
+                    r.bad("TrafficControlSet", "stop_points", i, f"control {j}: {n} stop_x, {len(c.get('stop_y') or [])} stop_y")
+                for k in ("stop_road", "stop_lane"):
+                    if c.get(k) and len(c[k]) != n:
+                        r.bad("TrafficControlSet", "stop_points", i, f"control {j}: {len(c[k])} {k} for {n} points")
+                if float(c.get("remaining_s", 0)) < -1:
+                    r.bad("TrafficControlSet", "range_remaining_s", i, f"control {j}: {c.get('remaining_s')}")
+                if float(c.get("time_in_state", 0)) < 0:
+                    r.bad("TrafficControlSet", "range_time_in_state", i, f"control {j}: {c.get('time_in_state')}")
+                if float(c.get("distance", 0)) < 0 and float(c.get("distance", 0)) != -1:
+                    r.bad("TrafficControlSet", "range_distance", i, f"control {j}: {c.get('distance')}")
+
+    # G3: the route command (an input to the planner).
+    rc = load(d, "RouteCmd")
+    if rc is not None:
+        _common(r, "RouteCmd", rc, "stamp_ns")
+        last = -1
+        for i, m in enumerate(rc):
+            n = len(m.get("wx") or [])
+            if n != len(m.get("wy") or []):
+                r.bad("RouteCmd", "waypoints", i, f"{n} wx, {len(m.get('wy') or [])} wy")
+            if n == 0 and not m.get("turns"):
+                r.bad("RouteCmd", "empty", i, "no waypoints and no turns")
+            for t in m.get("turns") or []:
+                _enum(r, "RouteCmd", i, {"turn": t}, "turn", "RouteTurn")
+            if int(m.get("seq", 0)) < last:
+                r.bad("RouteCmd", "seq_monotonic", i, f"seq {m.get('seq')} < {last}")
             last = int(m.get("seq", 0))
     return r
 

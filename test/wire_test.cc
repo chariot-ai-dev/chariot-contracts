@@ -1,5 +1,6 @@
 // The contracts round-trip through nanopb at their declared limits.
 #include <cstdio>
+#include <string>
 #include <cstring>
 #include <pb_decode.h>
 #include <pb_encode.h>
@@ -80,6 +81,33 @@ int main() {
         CHECK(roundtrip(system_contracts_ControlDiagnostics_fields, c, d, system_contracts_ControlDiagnostics_size));
         CHECK(d.tick == 3 && d.stale == 2 && d.target_x == 100.25);
         CHECK(system_contracts_ChangeState_ChangeState_CHANGE_ABORT_BLOCKED == 6);
+    }
+    {   // RouteCmd at its limits (G3), TrafficControlSet at its limits (G1), PASS_OPPOSITE (G5)
+        static system_contracts_RouteCmd a = system_contracts_RouteCmd_init_zero, b;
+        a.stamp_ns = 7; a.seq = 2; a.wx_count = 64; a.wy_count = 64; a.turns_count = 32;
+        for (int i = 0; i < 64; ++i) { a.wx[i] = 1.5 * i; a.wy[i] = -2.25 * i; }
+        for (int i = 0; i < 32; ++i) a.turns[i] = static_cast<system_contracts_RouteTurn>(i % 3);
+        std::snprintf(a.source, sizeof a.source, "%s", "acc.scenario.xx");   // 15 chars + NUL
+        CHECK(roundtrip(system_contracts_RouteCmd_fields, a, b, system_contracts_RouteCmd_size));
+        CHECK(b.wx_count == 64 && b.wy[63] == -2.25 * 63 && b.turns_count == 32 &&
+              b.turns[31] == system_contracts_RouteTurn_RouteTurn_TURN_LEFT &&
+              std::string(b.source) == "acc.scenario.xx");
+        static system_contracts_TrafficControlSet c = system_contracts_TrafficControlSet_init_zero, d;
+        c.stamp_ns = 11; c.frame = 12345; c.run = 1; c.tick = 99; c.controls_count = 32;
+        for (int k = 0; k < 32; ++k) {
+            auto& t = c.controls[k];
+            t.id = 1000 + k; t.kind = system_contracts_ControlKind_ControlKind_CTRL_STOP_SIGN;
+            t.state = system_contracts_LightState_LightState_LIGHT_RED; t.time_in_state = 3.5f;
+            t.remaining_s = -1.0f; t.distance = 10.0f * k; t.affects_ego = (k == 0);
+            t.stop_x_count = t.stop_y_count = t.stop_road_count = t.stop_lane_count = 8;
+            for (int i = 0; i < 8; ++i) { t.stop_x[i] = 100.0 + i; t.stop_y[i] = -50.0 - i;
+                                          t.stop_road[i] = 40 + i; t.stop_lane[i] = -1 - i; }
+        }
+        CHECK(roundtrip(system_contracts_TrafficControlSet_fields, c, d, system_contracts_TrafficControlSet_size));
+        CHECK(d.controls_count == 32 && d.tick == 99 && d.controls[31].id == 1031 &&
+              d.controls[31].stop_lane[7] == -8 && d.controls[0].affects_ego &&
+              d.controls[5].remaining_s == -1.0f && d.controls[5].stop_y[7] == -57.0);
+        CHECK(system_contracts_BehaviourKind_BehaviourKind_PASS_OPPOSITE == 6);
     }
     std::printf(fails ? "wire_test: %d FAILED\n" : "wire_test: all contracts round-trip\n", fails);
     return fails ? 1 : 0;

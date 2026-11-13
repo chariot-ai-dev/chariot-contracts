@@ -31,8 +31,17 @@ def _lap(d: Path, n: int = 20) -> dict:
            "limit": "LIMIT_NONE", "change": "CHANGE_NONE"} for t in traj]
     route = [{"stamp_ns": t["stamp_ns"], "sequence": t["sequence"], "lanes": [3, 4], "s_start": 1.0,
               "target_lane": -1} for t in traj]
+    tl = {"id": 7, "kind": "CTRL_LIGHT", "state": "LIGHT_RED", "time_in_state": 2.0, "remaining_s": 3.0,
+          "stop_x": [50.0, 50.0], "stop_y": [2.0, 5.5], "stop_road": [12, 12], "stop_lane": [-1, -2],
+          "distance": 40.0, "affects_ego": False}
+    sign = {"id": 9, "kind": "CTRL_STOP_SIGN", "state": "LIGHT_UNKNOWN", "remaining_s": -1.0,
+            "stop_x": [90.0], "stop_y": [-3.0], "distance": -1.0}
+    tcs = [{"stamp_ns": e["sim_ns"], "frame": e["frame"], "run": 1, "tick": e["tick"],
+            "controls": [dict(tl), dict(sign)] if e["tick"] % 2 else []} for e in ego]
+    rcmd = [{"stamp_ns": 0, "seq": 1, "wx": [0.0, 30.0, 60.0], "wy": [2.0, 2.0, 40.0],
+             "turns": ["TURN_LEFT", "RouteTurn_TURN_STRAIGHT"], "source": "acc"}]
     rec = {"EgoState": ego, "Trajectory": traj, "AckermannCmd": ack, "ControlDiagnostics": cd,
-           "PlanStatus": ps, "Route": route}
+           "PlanStatus": ps, "Route": route, "TrafficControlSet": tcs, "RouteCmd": rcmd}
     for k, v in rec.items():
         _write(d, k, v)
     return rec
@@ -67,6 +76,10 @@ def test_each_rule_is_caught(tmp_path):
         ("PlanStatus", 1, {"cmd": "BehaviourKind_SIDEWAYS"}, "PlanStatus.enum_cmd"),
         ("PlanStatus", 1, {"change": "CHANGE_SIDEWAYS"}, "PlanStatus.enum_change"),
         ("Route", 1, {"lanes": []}, "Route.lanes_count"),
+        ("TrafficControlSet", 3, {"frame": 1}, "TrafficControlSet.answers_ego"),
+        ("TrafficControlSet", 3, {"stamp_ns": 5}, "TrafficControlSet.stamp_is_state"),
+        ("RouteCmd", 0, {"wy": [1.0]}, "RouteCmd.waypoints"),
+        ("RouteCmd", 0, {"turns": ["TURN_BACK"]}, "RouteCmd.enum_turn"),
     ]
     for msg, i, patch, rule in cases:
         for f in tmp_path.glob("*.jsonl"):
@@ -113,3 +126,25 @@ def test_time_from_start_and_nan(tmp_path):
 
 def test_empty_dir_fails(tmp_path):
     assert check.main([str(tmp_path)]) == 1
+
+
+def test_traffic_controls(tmp_path):
+    def run(**patch):
+        for f in tmp_path.glob("*.jsonl"):
+            f.unlink()
+        rec = _lap(tmp_path)
+        rec["TrafficControlSet"][3]["controls"][0].update(patch)
+        _write(tmp_path, "TrafficControlSet", rec["TrafficControlSet"])
+        return check.check(tmp_path)
+    assert run().ok and check.check(tmp_path).checked["TrafficControlSet"] == 20
+    assert "TrafficControlSet.enum_state" in run(state="LIGHT_BLUE").n
+    assert "TrafficControlSet.enum_kind" in run(kind="CTRL_COP").n
+    assert "TrafficControlSet.stop_points" in run(stop_y=[1.0]).n
+    assert "TrafficControlSet.stop_points" in run(stop_lane=[-1]).n
+    assert "TrafficControlSet.range_remaining_s" in run(remaining_s=-3.0).n
+    # the light (40 m) before the off-path sign (-1) is nearest-first; the sign first is not
+    rec = _lap(tmp_path)
+    rec["TrafficControlSet"][3]["controls"].reverse()
+    _write(tmp_path, "TrafficControlSet", rec["TrafficControlSet"])
+    assert "TrafficControlSet.nearest_first" in check.check(tmp_path).n
+    assert "BehaviourKind_PASS_OPPOSITE".split("_", 1)[1] in check.ENUMS["BehaviourKind"]

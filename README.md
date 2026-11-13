@@ -14,10 +14,16 @@ The plan is perotheia-packages/carla_ws `docs/INTEGRATION.md`.
 | `BehaviourFeed` | `BehaviourCmd`, `BehaviourKind` | system.wayplan, now planner (bond004) | BehaviourStub (Metis later) -> planner |
 | `PlanStatusFeed` | `PlanStatus`, `PlanState`, `LimitKind`, `ChangeState` | system.wayplan, now planner (bond004) | C5 TrajPlanner (one per Trajectory) -> behaviour, viz, tests |
 | `RouteFeed` | `Route` (<= 16 lanes) | new, planner (bond004) | C5 TrajPlanner (one per Trajectory) -> viz |
+| `RouteCmdFeed` | `RouteCmd` (<= 64 waypoints, <= 32 turns), `RouteTurn` | new, bond004 (G3) | the harness (Scenario / acceptance) -> C5 TrajPlanner |
+| `TrafficControlFeed` | `TrafficControlSet`, `TrafficControl` (<= 32, <= 8 stop points each), `ControlKind`, `LightState` | new, bond004 + bond003 (G1) | C1 SimTick (CARLA truth, one per EgoState tick) -> C5 TrajPlanner, viz |
 | `ControlDiagnosticsFeed` | `ControlDiagnostics` | system.carla (bond003) | C6 Controller -> viz, tests |
 | `AckermannCmdFeed` | `AckermannCmd` | system.carla (bond003) | C6 Controller -> C1 SimTick |
 
 Named, added when its producer defines it: `Limits`.
+
+`BehaviourKind` has `PASS_OPPOSITE` (G5: pass through the opposite-direction lane, then back).
+RouteCmd, TrafficControlSet and PASS_OPPOSITE: pascal's ruling 2026-11-13 (no wire name of an
+existing message changed: additive).
 
 Step 8 (pascal's rulings): EgoState is ENU at the rear axle (`heading` rad, `steer` rad + left; `yaw_deg`, `wheel_deg` gone), converted once in C1; AckermannCmd.steer is + left.
 
@@ -57,7 +63,8 @@ C++ links `@contracts//proto/system/contracts:contracts_proto` (the nanopb types
 
 `python3 tools/check.py <tap recording>`: field ranges, stamps monotonic, ENU headings / steer in rad,
 answers name what they answer (AckermannCmd and ControlDiagnostics -> a recorded EgoState, Trajectory.tick
--> an EgoState with stamp_ns = its sim_ns, PlanStatus / Route -> a recorded Trajectory). Goldens live in
+-> an EgoState with stamp_ns = its sim_ns, PlanStatus / Route -> a recorded Trajectory, TrafficControlSet -> the EgoState of its tick with
+stamp_ns = its sim_ns, stop points paired, nearest first; RouteCmd waypoints paired, turns known). Goldens live in
 `golden/` (see its README); CI (`.github/workflows/check.yml`) runs the checker's tests and every golden.
 
 ## Its own check (I0)
