@@ -77,6 +77,19 @@ enum SprClass {
 }
 
 
+// A NON-ROAD structure's edge (SPR.md 2.3b, pascal's rule, step 7): a wall, a fence, a hedge, a guard rail as
+// the polyline of its edge facing the seen floor, in base_link. Road edges (kerbs, lane boundaries) are the
+// lanes' (SprLaneSet): a piece within 0.3 m of a lane kerb is not a boundary.
+message SprBoundaryLine {
+    repeated sint32 xy_cm [max_count:32]   // x0, y0, x1, y1, ... base_link cm (<= 16 vertices)
+}
+message SprBoundary {
+    uint32          id                  // frame-local
+    SprClass        cls                 // WALL, OTHER_OBSTACLE (a fence, a guard rail), VEGETATION (a hedge)
+    float           height_m            // its top over the support (to the grid's 2 m)
+    SprBoundaryLine line
+}
+
 // ---- the header: the small, fixed part of a frame (TIPC) -------------------
 
 message SprGridSpec {
@@ -172,6 +185,7 @@ message SprFrameHeader {
     uint32      n_movers         // = movers_count
     repeated SprMover  movers  [max_count:32]   // SPR.md 2.4 (step 4)
     repeated SprObject objects [max_count:32]   // SPR.md 2.3 (step 4)
+    repeated SprBoundary boundaries [max_count:16]   // SPR.md 2.3b (step 7): non-road structures' edges
     uint64      capture_wall_ns  // the capture in CLOCK_REALTIME when the source knows it, else 0
 }
 
@@ -476,9 +490,12 @@ node atomic SprTruth {
         sender   header_out provides SprFrameFeed
         server   run        provides SprRunIf
         receiver mover_in   requires SprMoverFeed   // the truth source's movers, by frame
+        receiver ego_in     requires EgoStateFeed   // contracts: the ego's pose, for the lanes' kerbs (lanes_file)
     }
     params {
         enabled     : bool   = false
+        lanes_file  : string = ""       // "" = no lanes: boundaries are not checked against kerbs; else <town>.lanes:
+                                        //   a boundary piece within 0.3 m of a lane kerb is dropped (the lanes own it)
         lift        : string = "gather"  // gather: cell -> pixel through per-camera tables (step 4);
                                          // scatter: pixel -> cell (step 3)
         rig_prefix    : string = ""      // "" = read the generated /Ego/<s> streams (from=ego.<s>);
