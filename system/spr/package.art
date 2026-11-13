@@ -11,6 +11,8 @@
 
 package system.spr
 
+import system.contracts.*   // EgoState (SprLaneTruth: the ego's pose in ENU, the rear axle)
+
 
 // ---- enums ----------------------------------------------------------------
 // gen-proto scopes each value with its enum (proto label SprProfile_WC), but the
@@ -549,13 +551,38 @@ node atomic SprRigReplayer {
     tag = "SprH"
     ports {
         sender mover_out provides SprMoverFeed
+        sender ego_out   provides EgoStateFeed   // contracts: from the recording's ego_pose.csv, if any
         server run       provides SprRunIf
     }
     params {
         in_dir         : string = ""     // "" = idle
+        ego_origin_x   : float  = 1.386  // ego_pose.csv's actor origin ahead of the rear axle (carla_ws rear_axle_x)
         start_delay_ms : uint32 = 2000
         min_members    : uint32 = 1      // receivers of the mover feed to wait for (10 s at most)
         stream_prefix  : string = ""     // "" = the recorded names; else the first segment replaced
                                          //   ("/Ego/dep_fl" -> "/<prefix>/dep_fl")
+    }
+}
+
+// The LANE TRUTH (SPR.md 2.3c, step 6): the lanes around the ego from the town's .xodr, precomputed offline
+// through LibCarla's own parser (tools/lanes/), tracked per frame (no CARLA in the node). One SprLaneSet per
+// SPR frame (the frame's seq / stamp: paired as the chunk is), cropped at the ego's pose of that frame
+// (EgoState by sim_ns = the frame's stamp_ns). The stand-in for camera lane perception.
+node atomic SprLaneTruth {
+    tipc type=0xd0170009 instance=0
+    tag = "SprL"
+    ports {
+        sender   lane_out  provides SprLaneFeed
+        server   run       provides SprRunIf
+        receiver ego_in    requires EgoStateFeed    // contracts: x, y, heading ENU at the rear axle; sim_ns
+        receiver frame_in  requires SprFrameFeed    // the SPR frames: one lane set each
+    }
+    params {
+        enabled    : bool   = false
+        lanes_file : string = ""        // <town>.lanes (tools/lanes/spr_lanes_precompute)
+        ahead      : float  = 60.0      // the window, m
+        behind     : float  = 20.0
+        side       : float  = 30.0
+        match_ms   : uint32 = 40        // an EgoState within this of the frame's stamp, else the frame is skipped
     }
 }
