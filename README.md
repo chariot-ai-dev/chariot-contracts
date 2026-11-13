@@ -17,6 +17,7 @@ The plan is perotheia-packages/carla_ws `docs/INTEGRATION.md`.
 | `RouteCmdFeed` | `RouteCmd` (<= 64 waypoints, <= 32 turns), `RouteTurn` | new, bond004 (G3) | the harness (Scenario / acceptance) -> C5 TrajPlanner |
 | `TrafficControlFeed` | `TrafficControlSet`, `TrafficControl` (<= 32, <= 8 stop points each), `ControlKind`, `LightState` | new, bond004 + bond003 (G1) | C1 SimTick (CARLA truth, one per EgoState tick) -> C5 TrajPlanner, viz |
 | `ControlDiagnosticsFeed` | `ControlDiagnostics` | system.carla (bond003) | C6 Controller -> viz, tests |
+| `SprLaneFeed` | `SprLaneSet` (<= 32 lanes / boundaries, 8 stop lines, 8 crosswalks), `SprLane`, `SprLaneBoundary`, `SprStopLine`, `SprCrosswalk`, `SprPolyline`, `SprSource` + the lane enums | system.spr (bond002), step 10 | spr SprLaneTruth (one per SPR frame) -> planner, viz |
 | `AckermannCmdFeed` | `AckermannCmd` | system.carla (bond003) | C6 Controller -> C1 SimTick |
 
 Named, added when its producer defines it: `Limits`.

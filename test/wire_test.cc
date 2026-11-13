@@ -11,7 +11,7 @@ static int fails = 0;
 
 template <typename T>
 static bool roundtrip(const pb_msgdesc_t* d, const T& in, T& out, size_t max) {
-    uint8_t buf[8192];
+    static uint8_t buf[SYSTEM_CONTRACTS_CONTRACTS_PB_H_MAX_SIZE];   // the package's largest (SprLaneSet)
     pb_ostream_t os = pb_ostream_from_buffer(buf, sizeof buf);
     if (!pb_encode(&os, d, &in)) return false;
     if (os.bytes_written > max) return false;
@@ -108,6 +108,38 @@ int main() {
               d.controls[31].stop_lane[7] == -8 && d.controls[0].affects_ego &&
               d.controls[5].remaining_s == -1.0f && d.controls[5].stop_y[7] == -57.0);
         CHECK(system_contracts_BehaviourKind_BehaviourKind_PASS_OPPOSITE == 6);
+    }
+    {   // SprLaneSet (bond002) at its limits: 32 lanes, 32 boundaries, 8 stop lines, 8 crosswalks,
+        // every polyline full (64 = 32 vertices)
+        static system_contracts_SprLaneSet a = system_contracts_SprLaneSet_init_zero, b;
+        a.seq = 5; a.stamp_ns = 6; a.capture_wall_ns = 7;
+        a.source = system_contracts_SprSource_SprSource_SIM_TRUTH;
+        a.ego_lane = 3; a.ego_lateral_m = -0.25f; a.ego_heading_rad = 0.01f; a.ahead_m = 60; a.behind_m = 20;
+        auto fill = [](system_contracts_SprPolyline& l, int k) {
+            l.xy_cm_count = 64; for (int i = 0; i < 64; ++i) l.xy_cm[i] = (i - 32) * 1000 + k; };
+        a.lanes_count = 32; a.boundaries_count = 32; a.stop_lines_count = 8; a.crosswalks_count = 8;
+        for (int i = 0; i < 32; ++i) {
+            auto& L = a.lanes[i];
+            L.id = i + 1; L.kind = system_contracts_SprLaneKind_SprLaneKind_LK_SIDEWALK; L.direction = -1;
+            L.left_boundary = i + 1; L.right_boundary = 32 - i; L.successors_count = 4; L.predecessors_count = 4;
+            for (int j = 0; j < 4; ++j) { L.successors[j] = 100 + j; L.predecessors[j] = 200 + j; }
+            L.in_junction = true; L.junction_id = 77; L.width_m = 3.5f; L.speed_limit_mps = 13.9f; L.conf = 255;
+            L.has_centre = true; fill(L.centre, i); L.source_key = (uint64_t(1234) << 32) | (1u << 16) | 0xffffu;
+            auto& B = a.boundaries[i];
+            B.id = i + 1; B.marking = system_contracts_SprLaneMarking_SprLaneMarking_LM_CURB;
+            B.color = system_contracts_SprLaneColor_SprLaneColor_LC_YELLOW; B.conf = 255; B.has_line = true; fill(B.line, -i);
+        }
+        for (int i = 0; i < 8; ++i) {
+            auto& S = a.stop_lines[i];
+            S.id = i + 1; S.lane = i + 1; S.kind = system_contracts_SprStopKind_SprStopKind_SK_TRAFFIC_LIGHT;
+            S.signal_id = 900 + i; S.has_line = true; S.line.xy_cm_count = 4;
+            auto& C = a.crosswalks[i]; C.id = i + 1; C.has_outline = true; fill(C.outline, 7);
+        }
+        CHECK(roundtrip(system_contracts_SprLaneSet_fields, a, b, system_contracts_SprLaneSet_size));
+        CHECK(b.lanes_count == 32 && b.lanes[31].centre.xy_cm[63] == 31 * 1000 + 31 &&
+              b.lanes[0].source_key == a.lanes[0].source_key && b.lanes[5].direction == -1 &&
+              b.boundaries[31].line.xy_cm[0] == -32000 - 31 && b.stop_lines[7].signal_id == 907 &&
+              b.crosswalks_count == 8 && b.source == system_contracts_SprSource_SprSource_SIM_TRUTH);
     }
     std::printf(fails ? "wire_test: %d FAILED\n" : "wire_test: all contracts round-trip\n", fails);
     return fails ? 1 : 0;

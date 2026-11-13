@@ -148,3 +148,26 @@ def test_traffic_controls(tmp_path):
     _write(tmp_path, "TrafficControlSet", rec["TrafficControlSet"])
     assert "TrafficControlSet.nearest_first" in check.check(tmp_path).n
     assert "BehaviourKind_PASS_OPPOSITE".split("_", 1)[1] in check.ENUMS["BehaviourKind"]
+
+
+def test_lane_set(tmp_path):
+    lane = {"id": 1, "kind": "LK_DRIVING", "direction": 1, "left_boundary": 10, "right_boundary": 11,
+            "right_lane": 2, "conf": 255, "centre": {"xy_cm": [0, 0, 1000, 0]}}
+    lane2 = {"id": 2, "kind": "SprLaneKind_LK_DRIVING", "direction": -1, "left_lane": 1, "conf": 255}
+    bnds = [{"id": 10, "marking": "LM_SOLID", "color": "LC_WHITE", "conf": 255, "line": {"xy_cm": [0, 175, 1000, 175]}},
+            {"id": 11, "marking": "LM_BROKEN", "color": "LC_YELLOW", "conf": 255}]
+    def run(**patch):
+        for f in tmp_path.glob("*.jsonl"):
+            f.unlink()
+        m = {"seq": 1, "stamp_ns": 5, "source": "SIM_TRUTH", "ego_lane": 1, "lanes": [dict(lane), dict(lane2)],
+             "boundaries": bnds, "stop_lines": [{"id": 1, "lane": 1, "kind": "SK_TRAFFIC_LIGHT",
+                                                 "line": {"xy_cm": [900, -175, 900, 175]}}]}
+        m["lanes"][0].update(patch)
+        _write(tmp_path, "SprLaneSet", [m])
+        return check.check(tmp_path)
+    assert run().ok, run().lines
+    assert "SprLaneSet.refs" in run(left_boundary=99).n
+    assert "SprLaneSet.refs" in run(right_lane=7).n
+    assert "SprLaneSet.range_direction" in run(direction=0).n
+    assert "SprLaneSet.polyline_xy" in run(centre={"xy_cm": [1, 2, 3]}).n
+    assert "SprLaneSet.enum_kind" in run(kind="LK_RUNWAY").n

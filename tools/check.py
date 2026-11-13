@@ -35,6 +35,12 @@ ENUMS = {
     "BehaviourKind": {"KEEP", "FOLLOW", "STOP_AT", "YIELD", "CHANGE_LEFT", "CHANGE_RIGHT", "PASS_OPPOSITE"},
     "RouteTurn": {"TURN_STRAIGHT", "TURN_LEFT", "TURN_RIGHT"},
     "ControlKind": {"CTRL_LIGHT", "CTRL_STOP_SIGN", "CTRL_YIELD_SIGN"},
+    "SprSource": {"PERCEPTION", "SIM_TRUTH", "REPLAY"},
+    "SprLaneMarking": {"LM_UNKNOWN", "LM_NONE", "LM_SOLID", "LM_BROKEN", "LM_SOLID_SOLID", "LM_SOLID_BROKEN",
+                       "LM_BROKEN_SOLID", "LM_BROKEN_BROKEN", "LM_BOTTS_DOTS", "LM_GRASS", "LM_CURB", "LM_OTHER"},
+    "SprLaneColor": {"LC_UNKNOWN", "LC_WHITE", "LC_YELLOW", "LC_BLUE", "LC_GREEN", "LC_RED", "LC_OTHER"},
+    "SprLaneKind": {"LK_DRIVING", "LK_SHOULDER", "LK_PARKING", "LK_BIKING", "LK_SIDEWALK", "LK_OTHER"},
+    "SprStopKind": {"SK_UNKNOWN", "SK_STOP_SIGN", "SK_TRAFFIC_LIGHT", "SK_YIELD"},
     "LightState": {"LIGHT_UNKNOWN", "LIGHT_RED", "LIGHT_YELLOW", "LIGHT_GREEN", "LIGHT_OFF"},
     "PlanState": {"PLAN_OK", "PLAN_HOLD", "PLAN_STANDSTILL", "PLAN_OCP_FALLBACK", "PLAN_LANE"},
     "LimitKind": {"LIMIT_NONE", "LIMIT_LEAD", "LIMIT_STATIC", "LIMIT_STOP_LINE", "LIMIT_CROSSING"},
@@ -299,6 +305,45 @@ def check(d: Path, max_per_rule: int = 5) -> Report:
             if int(m.get("seq", 0)) < last:
                 r.bad("RouteCmd", "seq_monotonic", i, f"seq {m.get('seq')} < {last}")
             last = int(m.get("seq", 0))
+    # spr's lane truth (bond002): one SprLaneSet per SPR frame; the ids it uses resolve in it.
+    ls = load(d, "SprLaneSet")
+    if ls is not None:
+        _common(r, "SprLaneSet", ls, "stamp_ns")
+        for i, m in enumerate(ls):
+            _enum(r, "SprLaneSet", i, m, "source", "SprSource")
+            lanes = m.get("lanes") or []
+            bnds = m.get("boundaries") or []
+            lane_ids = {int(x.get("id", 0)) for x in lanes}
+            bnd_ids = {int(x.get("id", 0)) for x in bnds}
+            if int(m.get("ego_lane", 0)) and int(m["ego_lane"]) not in lane_ids:
+                r.bad("SprLaneSet", "ego_lane", i, f"ego_lane {m['ego_lane']} is no lane of the set")
+            def poly(what, pl):
+                if len((pl or {}).get("xy_cm") or []) % 2:
+                    r.bad("SprLaneSet", "polyline_xy", i, f"{what}: an odd number of coordinates")
+            for x in lanes:
+                _enum(r, "SprLaneSet", i, x, "kind", "SprLaneKind")
+                if int(x.get("direction", 1)) not in (1, -1):
+                    r.bad("SprLaneSet", "range_direction", i, f"lane {x.get('id')}: direction {x.get('direction')}")
+                for k in ("left_boundary", "right_boundary"):
+                    if int(x.get(k, 0)) and int(x[k]) not in bnd_ids:
+                        r.bad("SprLaneSet", "refs", i, f"lane {x.get('id')}: {k} {x[k]} is no boundary of the set")
+                for k in ("left_lane", "right_lane"):
+                    if int(x.get(k, 0)) and int(x[k]) not in lane_ids:
+                        r.bad("SprLaneSet", "refs", i, f"lane {x.get('id')}: {k} {x[k]} is no lane of the set")
+                if int(x.get("conf", 0)) > 255:
+                    r.bad("SprLaneSet", "range_conf", i, f"lane {x.get('id')}: conf {x.get('conf')}")
+                poly(f"lane {x.get('id')} centre", x.get("centre"))
+            for x in bnds:
+                _enum(r, "SprLaneSet", i, x, "marking", "SprLaneMarking")
+                _enum(r, "SprLaneSet", i, x, "color", "SprLaneColor")
+                poly(f"boundary {x.get('id')}", x.get("line"))
+            for x in m.get("stop_lines") or []:
+                _enum(r, "SprLaneSet", i, x, "kind", "SprStopKind")
+                if int(x.get("lane", 0)) and int(x["lane"]) not in lane_ids:
+                    r.bad("SprLaneSet", "refs", i, f"stop line {x.get('id')}: lane {x['lane']} is no lane of the set")
+                poly(f"stop line {x.get('id')}", x.get("line"))
+            for x in m.get("crosswalks") or []:
+                poly(f"crosswalk {x.get('id')}", x.get("outline"))
     return r
 
 
