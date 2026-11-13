@@ -1,0 +1,23 @@
+name: contracts I0
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  checker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: pip install pytest
+      - name: the checker's own tests
+        run: python -m pytest -q tools/
+      - name: every committed golden passes its checker
+        run: |
+          set -e
+          for d in golden/*/; do
+            [ -d "$d" ] || continue
+            python tools/check.py "$d"
+          done

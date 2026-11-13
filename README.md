@@ -53,6 +53,13 @@ generated, never committed), then the workspace:
 C++ links `@contracts//proto/system/contracts:contracts_proto` (the nanopb types,
 `system/contracts/contracts.pb.h`) and, for the enum aliases in `ara::contracts`, `@contracts//src/lib:contracts_lib`.
 
+## The I0 checker
+
+`python3 tools/check.py <tap recording>`: field ranges, stamps monotonic, ENU headings / steer in rad,
+answers name what they answer (AckermannCmd and ControlDiagnostics -> a recorded EgoState, Trajectory.tick
+-> an EgoState with stamp_ns = its sim_ns, PlanStatus / Route -> a recorded Trajectory). Goldens live in
+`golden/` (see its README); CI (`.github/workflows/check.yml`) runs the checker's tests and every golden.
+
 ## Its own check (I0)
 
 ```sh
