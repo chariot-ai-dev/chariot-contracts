@@ -80,6 +80,29 @@ def main(argv) -> int:
     except Exception as e:
         check("gateway: a non-allowlisted feed is refused", "PERMISSION_DENIED" in str(e), str(e)[:60])
 
+    # ---- the NEGATIVE mTLS cases (step 15): com serves MUTUAL TLS, so a client without a
+    # cert and a plaintext client must both be refused before any gateway call is served
+    if certs:
+        import grpc
+        G, Gg = rd.G, rd.Gg
+        d = Path(certs)
+        def refused(ch):
+            try:
+                Gg.ComGatewayStub(ch).Call(G.GwCall(iface="RoadDomainIf", req_type="system_contracts_RoadRead",
+                                                    payload=b"", timeout_ms=500), timeout=5)
+                return False, "the call was SERVED"
+            except grpc.RpcError as e:
+                return e.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.UNAUTHENTICATED), \
+                       f"{e.code().name}: {(e.details() or '')[:70]}"
+        import os
+        opts = [("grpc.ssl_target_name_override", os.environ.get("ROAD_TLS_NAME", "localhost"))]
+        nocert = grpc.secure_channel(target, grpc.ssl_channel_credentials(
+            root_certificates=(d / "ca.crt").read_bytes()), options=opts)
+        ok, why = refused(nocert)
+        check("mTLS: a TLS client WITHOUT a client cert is refused", ok, why)
+        ok, why = refused(grpc.insecure_channel(target))
+        check("mTLS: a PLAINTEXT client is refused", ok, why)
+
     bad = [n for n, ok, _ in results if not ok]
     print(f"GATE {'PASS' if not bad else 'FAIL'}: {len(results) - len(bad)}/{len(results)}")
     return 0 if not bad else 1
