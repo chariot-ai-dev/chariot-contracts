@@ -508,5 +508,8 @@ node atomic SprLaneTruth {
         behind     : float  = 20.0
         side       : float  = 30.0
         match_ms   : uint32 = 40        // an EgoState within this of the frame's stamp, else the frame is skipped
+        kinematic_hz : float = 10.0     // KINEMATIC mode (pascal, 2026-11-14): lanes are MAP truth, so with no SPR
+                                        //   frame for 0.5 s (a kinematic sim: no cameras) the set is published from
+                                        //   EgoState alone at this rate (seq 0, stamp = sim_ns); 0 = frames only
     }
 }
