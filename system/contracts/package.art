@@ -475,3 +475,66 @@ interface senderReceiver SprLaneFeed {
     data SprLaneSet set
 }
 
+
+
+// ---- the ROAD DOMAIN's external interface (P3, session 2026-11-14): metis-agent's two
+// interfaces (docs/DESIGN.md), served by the road domain component (bond) and reached
+// from a sidecar (the CHAT sidecar, bond008) through Theia com's TLS gateway
+// (services/com/proto/gateway.proto: Call / Stream, these messages as raw bytes).
+// Shapes: bond008's proposal (/bigdata/work/bond008/gateway-proposal.md) verbatim,
+// prefixed Road*; RoadMark.ns0/ns1 by bond (viz's replay bar holds sim_ns).
+//   intent interface   Submit(RoadIntent) -> RoadAck (accepted now, or refused at once:
+//                      unknown verb, not active); every later result arrives on RoadReplyFeed
+//   state / REPL       Read(RoadRead) -> RoadReadOut (state | ctx | events(k0,k1) | why(atom)
+//                      | findings), Mark(RoadMark) -> RoadAck
+//   replies            RoadReplyFeed: every generic reply by seq (result done | refused |
+//                      expired | progress by id, event, quiescence, surprise, notice, error)
+//                      as DESIGN.md's JSON; seq monotonic per run (the domain's)
+message RoadIntent {
+    string id        [max_size:64]      // the client's id: every reply to it carries it
+    string domain    [max_size:32]      // e.g. "task"
+    string verb      [max_size:32]      // e.g. "LANE"
+    string args_json [max_size:1024]    // e.g. {"side":"LEFT"}
+}
+
+message RoadAck {
+    string id     [max_size:64]
+    string status [max_size:16]         // accepted | refused
+    string reason [max_size:256]
+}
+
+message RoadReply {
+    uint64 seq                          // monotonic per run (the domain's), for resume
+    string json [max_size:8192]         // DESIGN.md's generic reply; carries k, sim_ns, ...
+}
+
+message RoadRead {
+    string tool      [max_size:32]      // state | ctx | events | why | findings
+    string domain    [max_size:32]
+    string args_json [max_size:1024]
+}
+
+message RoadReadOut {
+    string status [max_size:16]         // applied | failed
+    string output [max_size:16384]      // the kernel's read-out (scrubbed, capped)
+}
+
+message RoadMark {
+    uint32 n                            // the mark's number
+    string edge  [max_size:32]          // start | stop | once:KIND | move
+    uint64 k0                           // at the vehicle's k (tick); 0 = unset
+    uint64 k1
+    string words [max_size:512]         // the tester's words
+    uint64 ns0                          // OR sim_ns (viz's replay bar); 0 = unset, k0/k1 win
+    uint64 ns1
+}
+
+interface clientServer RoadDomainIf {
+    operation Submit(in i:RoadIntent) returns RoadAck
+    operation Read(in r:RoadRead) returns RoadReadOut
+    operation Mark(in m:RoadMark) returns RoadAck
+}
+
+interface senderReceiver RoadReplyFeed {
+    data RoadReply reply
+}

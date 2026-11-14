@@ -18,6 +18,7 @@ The plan is perotheia-packages/carla_ws `docs/INTEGRATION.md`.
 | `TrafficControlFeed` | `TrafficControlSet`, `TrafficControl` (<= 32, <= 8 stop points each), `ControlKind`, `LightState` | new, bond004 + bond003 (G1) | C1 SimTick (CARLA truth, one per EgoState tick) -> C5 TrajPlanner, viz |
 | `ControlDiagnosticsFeed` | `ControlDiagnostics` | system.carla (bond003) | C6 Controller -> viz, tests |
 | `SprLaneFeed` | `SprLaneSet` (<= 32 lanes / boundaries, 8 stop lines, 8 crosswalks), `SprLane`, `SprLaneBoundary`, `SprStopLine`, `SprCrosswalk`, `SprPolyline`, `SprSource` + the lane enums | system.spr (bond002), step 10 | spr SprLaneTruth (one per SPR frame) -> planner, viz |
+| `RoadDomainIf` (clientServer) + `RoadReplyFeed` | `RoadIntent`, `RoadAck`, `RoadRead`, `RoadReadOut`, `RoadMark`, `RoadReply` | new, P3 (bond008's shapes, bond's ns0/ns1) | the road domain component (bond) <- the CHAT / PI sidecars through Theia com's TLS gateway (`clients/road_client.py`) |
 | `AckermannCmdFeed` | `AckermannCmd` | system.carla (bond003) | C6 Controller -> C1 SimTick |
 
 Named, added when its producer defines it: `Limits`.

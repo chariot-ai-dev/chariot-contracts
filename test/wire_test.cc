@@ -141,6 +141,21 @@ int main() {
               b.boundaries[31].line.xy_cm[0] == -32000 - 31 && b.stop_lines[7].signal_id == 907 &&
               b.crosswalks_count == 8 && b.source == system_contracts_SprSource_SprSource_SIM_TRUTH);
     }
+    {   // the road domain's interface (P3): RoadReadOut + RoadReply at their limits, RoadMark's ns
+        static system_contracts_RoadReadOut a = system_contracts_RoadReadOut_init_zero, b;
+        std::snprintf(a.status, sizeof a.status, "%s", "applied");
+        std::memset(a.output, 'x', sizeof a.output - 1); a.output[sizeof a.output - 1] = 0;
+        CHECK(roundtrip(system_contracts_RoadReadOut_fields, a, b, system_contracts_RoadReadOut_size));
+        CHECK(std::strlen(b.output) == sizeof a.output - 1);
+        static system_contracts_RoadReply c = system_contracts_RoadReply_init_zero, d;
+        c.seq = 123456789012ull; std::memset(c.json, '{', sizeof c.json - 1); c.json[sizeof c.json - 1] = 0;
+        CHECK(roundtrip(system_contracts_RoadReply_fields, c, d, system_contracts_RoadReply_size));
+        CHECK(d.seq == 123456789012ull && std::strlen(d.json) == sizeof c.json - 1);
+        system_contracts_RoadMark m = system_contracts_RoadMark_init_zero, n;
+        m.n = 3; m.k0 = 10; m.ns0 = 5000000000ull; std::snprintf(m.edge, sizeof m.edge, "%s", "move");
+        CHECK(roundtrip(system_contracts_RoadMark_fields, m, n, system_contracts_RoadMark_size));
+        CHECK(n.ns0 == 5000000000ull && std::string(n.edge) == "move");
+    }
     std::printf(fails ? "wire_test: %d FAILED\n" : "wire_test: all contracts round-trip\n", fails);
     return fails ? 1 : 0;
 }
