@@ -10,6 +10,7 @@
 system_spr.SprBoundaryLine.xy_cm   max_count:32
 system_spr.SprMoverSet.movers   max_count:48
 system_spr.SprRangeSet.obs   max_count:128
+system_spr.SprObject.class_probs   max_count:16
 system_spr.SprFrameHeader.layers   max_count:16
 system_spr.SprFrameHeader.movers   max_count:32
 system_spr.SprFrameHeader.objects   max_count:32
