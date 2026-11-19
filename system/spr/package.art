@@ -413,6 +413,9 @@ node atomic SprTruth {
                                          //   its objects' source (OBJ_TRUTH | GROUND_CONTACT). perception = the images
                                          //   under rig_prefix are a network's (percept: PerceptFront), not the simulator's
         label_space : string = "carla"   // "carla": the label images hold CARLA tags; "spr": SprClass ids (0 = no claim)
+        confidence  : bool   = false     // with rig_prefix: also read /<prefix>/ccf_<cam>, dcf_<cam> (LABEL8, the
+                                         //   perception's class / depth confidence per pixel) -> class_conf and
+                                         //   elevation_conf (off or absent: 255, as the truth)
         movers      : string = "feed"    // "feed" | "none": none = the mover feed gives the capture's wall time only,
                                          //   its movers are dropped and vehicles / persons at rest become objects
         timing_log    : string = ""      // "" = off; else a CSV per frame: the wall time of each stage
