@@ -203,6 +203,9 @@ message PlanStatus {
     uint32      n_path              // of them on the path
     uint32      n_inconsistent      // static objects over the ego's footprint (dropped)
     string      reason [max_size:48]
+    float       seen_ahead_m        // m: the OBSERVED floor along the planned path from the front bumper (the SPR grid's
+                                    // observed layer + the short-term observed-free memory; the wc profile's seen-range
+                                    // cap); < 0 = not computed (the car, and every run without the planner's seen_cap)
 }
 
 interface senderReceiver PlanStatusFeed {
