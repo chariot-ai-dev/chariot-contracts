@@ -61,6 +61,9 @@ message EgoState {
     uint64 wall_ns                    // CLOCK_REALTIME when the client learned of
                                       // this frame (latency from capture: a
                                       // chunk's frame_id -> this wall time)
+    float  yaw_rate                   // rad/s, + = LEFT (ENU), measured: the actor's angular velocity
+                                      // (the car), the plant's (the chair's kinematic plant; appended
+                                      // 2026-11-22, pascal: replaces the chair's "equivalent steer")
 }
 
 interface senderReceiver EgoStateFeed {
