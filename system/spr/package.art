@@ -420,6 +420,7 @@ node atomic SprRecorder {
     tag = "SprR"
     ports {
         receiver header_in requires SprFrameFeed
+        receiver range_in  requires SprRangeFeed   // SPR.md 2.4b: every range set (GT, MONO, STEREO) -> range.jsonl
         server   run       provides SprRunIf
     }
     params {
@@ -595,6 +596,40 @@ node atomic SprPerceptFront {
         period_ms  : uint32 = 200        // trigger = "": the least sim time between two processed captures
         wait_ms    : uint32 = 150        // a capture whose four RGB images are not in by then is dropped
         timing_log : string = ""         // "" = off; else a CSV per frame (wall ns): trigger, send, answer, published
+    }
+}
+
+// The SIL STEREO range producer (SPR.md 2.4b; percept docs/STEREO-RANGE.md, pascal's PASS + the oracle accepted
+// 2026-11-22). Per rectified, synchronised pair /<in_prefix>/<left> + /<in_prefix>/<right> (BGR8, the same frame_id;
+// chariot's SimTick rig_stereo 'front'): spr_stereo's two-pass SGBM -> obstacle points -> clusters -> ONE
+// SprRangeObs per cluster (its supported nearest point, var_range = the matching sigma + 2 cm sampling), one
+// SprRangeSet per pair on range_out: source RANGE_STEREO, object_id 0, track_hint = the cluster, spr_seq 0 (not tied
+// to an SPR frame: consumers pair by stamp_ns = the LEFT exposure). No fusion here: the consumer's tracker fuses.
+// Idle unless enabled. Links OpenCV (carla_ws setup/00-apt.sh).
+node atomic SprStereo {
+    tipc type=0xd017000b instance=0
+    requires_timers
+    requires_rds
+    tag = "SprS"
+    ports {
+        sender range_out provides SprRangeFeed
+        server run       provides SprRunIf
+    }
+    params {
+        enabled    : bool   = false
+        in_prefix  : string = "Ego"
+        left       : string = "rgb_sl"      // the pair's LEFT stream (its frame_id and stamp are the set's)
+        right      : string = "rgb_sr"
+        left_pose  : string = "0.36,0.28,0.75,0,-15"   // the LEFT camera in base_link: "x,y,z,yaw_deg,pitch_deg"
+                                            //   (chariot_ws config/stereo_pair.json + rig_sitl.json; y left, + up)
+        baseline   : float  = 0.56          // m, the right camera B along the left's -L axis
+        hfov       : float  = 80.0          // deg, of the rectified pair (f = width / 2 / tan(hfov / 2))
+        sensor     : uint32 = 0             // pair 0 = front, 1 = rear
+        period_ms  : uint32 = 0             // 0 = every pair; else the least sim time between two processed pairs
+        wait_ms    : uint32 = 100           // a left image whose right one is not in by then is dropped
+        max_range  : float  = 10.0          // m: clusters whose nearest point is farther are not reported
+        min_pts    : uint32 = 15            // points a cluster needs
+        timing_log : string = ""            // "" = off; else a CSV per pair (wall ns): left in, right in, match, published
     }
 }
 
