@@ -528,6 +528,9 @@ node atomic SprTruth {
         origin_z    : float  = 0.0      //   ground): rig poses are relative to the actor origin
         ego_half_x  : float  = 2.5      // the ego's own body around the actor origin, ignored (model3: 4.79 x 2.16 m)
         ego_half_y  : float  = 1.15
+        ego_offset_x : float = 0.0      // the ego box's centre x from the actor origin: it spans origin_x + ego_offset_x
+                                        //   +- ego_half_x. 0 = today's box, symmetric about the origin. Chair (base_link
+                                        //   = the actor origin): ego_half_x 0.5 + ego_offset_x 0.3 = front 0.80 / rear 0.20
         stride      : uint32 = 1        // pixel subsampling
     }
     rds {
