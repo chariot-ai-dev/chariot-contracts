@@ -326,8 +326,14 @@ message AckermannCmd {
                                       //     SIGNED desired acceleration (the
                                       //     controller owns the speed loop),
                                       //     speed the target (stop logic)
+                                      // 3 = unicycle (the wheelchair, chariot design/KINEMATIC-PLANT.md):
+                                      //     speed = the body speed COMMAND at base_link (m/s, the
+                                      //     controller owns the speed loop), yaw_rate = the yaw rate
+                                      //     command; steer unused (0); accel = the signed acceleration
+                                      //     behind speed (diagnostic)
     float  throttle                   // path 1 only, [0, 1]
     float  brake                      // path 1 only, [0, 1]
+    float  yaw_rate                   // path 3 only: rad/s, + = LEFT (ENU); 0 otherwise (the car)
 }
 
 interface senderReceiver AckermannCmdFeed {
