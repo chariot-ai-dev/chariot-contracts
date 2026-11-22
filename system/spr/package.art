@@ -169,6 +169,64 @@ interface senderReceiver SprMoverFeed {
     data SprMoverSet set
 }
 
+// ---- range observations (SPR.md 2.4b; percept docs/STEREO-RANGE.md, layout agreed percept + chariot, pascal's PASS
+// 2026-11-22): a SEPARATE channel on the SPR interface. Each producer publishes ITS OWN measurements with their
+// source, variance and confidence; NO producer fuses them into the grid or overwrites another source's range. The
+// consumers (the planner's tracker, the semantic world's filters) associate and weight them. Default OFF: no
+// producer sends it unless configured, and a consumer that does not subscribe is unchanged.
+enum SprRangeSource {
+    RANGE_UNSET  = 0     // never a valid observation: an unset field must not read as truth
+    RANGE_GT     = 1     // the truth producer only (SprTruth)
+    RANGE_MONO   = 2     // a monocular network's depth head
+    RANGE_STEREO = 3     // a stereo pair's disparity
+}
+
+enum SprRangeSector {    // where the observation lies relative to the stereo overlap
+    SECTOR_UNSET   = 0
+    SECTOR_INSIDE  = 1
+    SECTOR_EDGE    = 2
+    SECTOR_OUTSIDE = 3   // e.g. MONO outside the stereo overlap
+}
+
+// One measured point, base_link (x fwd, y LEFT, z up from the ego's ground) at the set's capture.
+message SprRangeObs {
+    SprRangeSource source
+    uint32   sensor              // STEREO: pair 0 = front (fl + fr), 1 = rear; MONO: camera 0..3 = fl fr rl rr; GT: 0
+    uint32   object_id           // the SPR object (SprObject.id / SprMover.id of the frame) this point belongs to, set
+                                 //   ONLY by the producer that made that object (GT, MONO); 0 = free-standing (STEREO)
+    uint32   track_hint          // the producer's own id (STEREO: its cluster id), else 0
+    SprClass cls                 // class of the measured pixels (UNKNOWN when the producer has none)
+    float    ox                  // the ray's origin: STEREO the LEFT rectified camera centre, MONO the camera, m
+    float    oy
+    float    oz
+    float    px                  // the measured point (an object: the nearest visible point of its near face), m
+    float    py
+    float    pz
+    float    range_m             // along the ray from the origin; = |p - o| within 1 cm (the checker enforces it)
+    float    var_range           // m^2, along the ray (0 = truth)
+    float    var_bearing         // rad^2, per axis across the ray (0 = truth)
+    uint32   confidence          // 0..255: existence weight, separate from the variance
+    SprRangeSector sector
+    sint32   pair_dt_us          // STEREO: t_right - t_left of the pair (0 in the synchronised SIL); else 0
+    uint32   flags               // bits: 1 gyro-compensated, 2 translation-corrected, 4 at the near limit (the
+                                 //   disparity search clipped / MONO only), 8 rolling shutter at the frame centre only
+    uint32   filled              // which optional fields the producer set (SPR-EXTENSIONS P7): bit 0 cls,
+                                 //   1 object_id, 2 track_hint, 3 var_bearing, 4 sector, 5 pair_dt_us
+}
+
+// One producer's observations of one capture. ONE source per set; one sender instance per producer.
+message SprRangeSet {
+    uint64 frame                 // the PRODUCER's own counter
+    uint64 stamp_ns              // capture, the cameras' clock (CARLA: sim time); STEREO: the LEFT exposure
+    uint64 wall_ns               // the same instant in CLOCK_REALTIME (latency from capture)
+    uint64 spr_seq               // the SprFrameHeader.seq it belongs to; 0 = not tied (consumers pair by stamp_ns)
+    repeated SprRangeObs obs [max_count:128]
+}
+
+interface senderReceiver SprRangeFeed {
+    data SprRangeSet set
+}
+
 enum SprObjectSource {
     OBJ_GROUND_CONTACT = 0
     OBJ_TWO_VIEW       = 1
