@@ -475,6 +475,7 @@ node atomic SprTruth {
         server   run        provides SprRunIf
         receiver mover_in   requires SprMoverFeed   // the truth source's movers, by frame
         receiver ego_in     requires EgoStateFeed   // contracts: the ego's pose, for the lanes' kerbs (lanes_file)
+        sender   range_out  provides SprRangeFeed   // SPR.md 2.4b: the GT range observations (range_gt), spr_seq tied
     }
     params {
         enabled     : bool   = false
@@ -500,6 +501,10 @@ node atomic SprTruth {
                                          //   ground (chair: rig_sitl.json chassis.body_boxes_ground): rays through
                                          //   them are not used (the cells behind stay unobserved). Label value 255
                                          //   in the label image = the ego's own actor (the instance mask), never used
+        range_gt    : bool   = false     // SPR.md 2.4b: publish RANGE_GT observations on range_out (per mover / static
+                                         //   object the nearest visible truth point; spr_seq = the frame's seq); off:
+                                         //   the frame and its timing unchanged
+        range_stride : uint32 = 2        // range_gt: pixel subsampling of that search (cost ~1/stride^2)
         confidence  : bool   = false     // with rig_prefix: also read /<prefix>/ccf_<cam>, dcf_<cam> (LABEL8, the
                                          //   perception's class / depth confidence per pixel) -> class_conf and
                                          //   elevation_conf (off or absent: 255, as the truth)
