@@ -632,6 +632,9 @@ node atomic SprStereo {
         wait_ms    : uint32 = 100           // a left image whose right one is not in by then is dropped
         max_range  : float  = 10.0          // m: clusters whose nearest point is farther are not reported
         min_pts    : uint32 = 15            // points a cluster needs
+        body_boxes : string = ""            // the chair's own body + user, "x0,x1,y0,y1,z0,z1;..." in base_link on the
+                                            //   ground (SprTruth's format; rig_sitl.json chassis.body_boxes_ground): a
+                                            //   point behind one (seen through the legs) is not used; "" = off
         timing_log : string = ""            // "" = off; else a CSV per pair (wall ns): left in, right in, match, published
     }
 }
