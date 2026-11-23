@@ -70,6 +70,26 @@ interface senderReceiver EgoStateFeed {
     data EgoState state
 }
 
+// The base's ODOMETRY (pascal 2026-11-23, the wheelchair): the pose + twist the controller closes its loop on, at
+// the odometry's own rate (50 Hz) and stamp, NOT tied to camera frames (the planner, the perception and the
+// recordings keep the frame EgoState, paired with the images). Producers: the CARLA SIL's ChairSim (the plant's
+// state); on the real chair MavCtrl (ArduRover's LOCAL_POSITION_NED + ATTITUDE: the wheel odometry / EKF local
+// position). Its own type (own pg group): a second EgoState producer would mix into the frame feed.
+message Odometry {
+    uint32 seq
+    uint64 stamp_ns                   // the producer's clock (ChairSim: the plant's; MavCtrl: the autopilot's boot time)
+    uint32 frame_id                   // 0 = "odom" (the start pose's ENU; the SIL: = CARLA's ENU world), 1 = "map"
+    double x                          // m, the base_link origin (the chair: the drive-wheel axle centre)
+    double y
+    double heading                    // rad, CCW from +x
+    float  speed                      // m/s along heading (+ forward)
+    float  yaw_rate                   // rad/s, + = LEFT
+}
+
+interface senderReceiver OdometryFeed {
+    data Odometry odom
+}
+
 
 // ---- trajectory (producer: C5 TrajPlanner / TrajSource; consumers: controller, viz)
 // Frame "map" = ENU (x east, y north, heading CCW from +x); x, y, heading at
