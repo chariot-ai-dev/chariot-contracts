@@ -507,6 +507,10 @@ node atomic SprTruth {
                                          //   truth's images, RANGE_MONO with source = perception (the network's
                                          //   images and its frame's objects); off: the frame and its timing unchanged
         range_stride : uint32 = 2        // range_gt: pixel subsampling of that search (cost ~1/stride^2)
+        step_min_m  : float  = -1.0      // KERB (class 2) also needs |step| >= this; < 0 = by source: 0.10 with
+                                         //   source = perception (a mono floor residual of 4-7 cm is not a kerb), 0 truth
+        kerb_min_cells : float = -1      // KERB groups (8-connected) smaller go back to FLOOR; < 0: perception 3, truth 1
+        kerb_frames : float  = -1        // KERB only after this many consecutive frames (within 3 cells); < 0: 2 / 1
         mono_sigma  : float  = 0.25      // RANGE_MONO: var_range = (mono_sigma * range)^2, the network's relative
                                          //   range error (teacher_p100: AbsRel 0.19-0.33; the referee checks NEES)
         confidence  : bool   = false     // with rig_prefix: also read /<prefix>/ccf_<cam>, dcf_<cam> (LABEL8, the
