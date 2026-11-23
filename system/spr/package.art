@@ -507,6 +507,8 @@ node atomic SprTruth {
                                          //   truth's images, RANGE_MONO with source = perception (the network's
                                          //   images and its frame's objects); off: the frame and its timing unchanged
         range_stride : uint32 = 2        // range_gt: pixel subsampling of that search (cost ~1/stride^2)
+        splat       : float  = -1.0      // SCATTER lift: a ground point also fills its pixel's footprint on the ground
+                                         //   (geometric only); < 0 = by source: on with source = perception, off truth
         step_min_m  : float  = -1.0      // KERB (class 2) also needs |step| >= this; < 0 = by source: 0.10 with
                                          //   source = perception (a mono floor residual of 4-7 cm is not a kerb), 0 truth
         kerb_min_cells : float = -1      // KERB groups (8-connected) smaller go back to FLOOR; < 0: perception 3, truth 1
