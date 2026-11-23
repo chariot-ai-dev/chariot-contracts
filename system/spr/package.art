@@ -51,6 +51,10 @@ enum SprLayer {
     ROUGHNESS      = 11
     GROUND_USE     = 12    // M1: SprGroundUse per cell (what the ground is FOR; SURFACE = its material)
     GROUND_USE_CONF = 13   // 129..255 = from the image (the majority's share), 128 = map-derived, 0 = unknown
+    POINTS         = 14    // terrain memory inputs (SprTruth memory_layers): the cell's DIRECT points (u8, saturating;
+                           //   0 on an observed cell = filled by the footprint splat only: the memory skips it)
+    SIGMA_Z        = 15    // u8 cm: the direct points' z spread + the model's range sigma projected on z (255 = none)
+    CAMS           = 16    // u8 bit set of the cameras (rig order fl, fr, rl, rr) that gave the direct points
 }
 
 // M1 (percept-in-loop, design/M1-SURFACE.md, reviewed by chariot 2026-11-20): the ground_use layer's values.
@@ -507,6 +511,8 @@ node atomic SprTruth {
                                          //   truth's images, RANGE_MONO with source = perception (the network's
                                          //   images and its frame's objects); off: the frame and its timing unchanged
         range_stride : uint32 = 2        // range_gt: pixel subsampling of that search (cost ~1/stride^2)
+        memory_layers : bool = false     // + layers 14 POINTS, 15 SIGMA_Z, 16 CAMS (the terrain memory's inputs);
+                                         //   off: the chunk is unchanged
         splat       : float  = -1.0      // SCATTER lift: a ground point also fills its pixel's footprint on the ground
                                          //   (geometric only); < 0 = by source: on with source = perception, off truth
         step_min_m  : float  = -1.0      // KERB (class 2) also needs |step| >= this; < 0 = by source: 0.10 with
