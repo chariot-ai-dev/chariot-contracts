@@ -511,6 +511,14 @@ node atomic SprTruth {
                                          //   truth's images, RANGE_MONO with source = perception (the network's
                                          //   images and its frame's objects); off: the frame and its timing unchanged
         range_stride : uint32 = 2        // range_gt: pixel subsampling of that search (cost ~1/stride^2)
+        hybrid_ground : bool = false     // source = perception only: the truth's rig (/<hybrid_prefix>/dep_*, sem_*) is
+                                         //   rendered too and its GROUND (floor / kerb / drop / ramp) replaces the
+                                         //   perception's; obstacles stay the perception's (truth::merge_hybrid). The
+                                         //   SIL workaround for the mono ground bias, not a product mode
+        hybrid_prefix : string = "Ego"
+        hybrid_width  : uint32 = 640     // the truth rig's images
+        hybrid_height : uint32 = 480
+        hybrid_hfov   : float  = 135.0
         memory_layers : bool = false     // + layers 14 POINTS, 15 SIGMA_Z, 16 CAMS (the terrain memory's inputs);
                                          //   off: the chunk is unchanged
         splat       : float  = -1.0      // SCATTER lift: a ground point also fills its pixel's footprint on the ground
