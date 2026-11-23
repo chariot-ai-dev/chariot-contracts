@@ -84,6 +84,12 @@ message Odometry {
     double heading                    // rad, CCW from +x
     float  speed                      // m/s along heading (+ forward)
     float  yaw_rate                   // rad/s, + = LEFT
+    uint32 clock                      // stamp_ns's clock (appended 2026-11-23, TERRAIN-MEMORY.md v2 §3 "one clock"):
+                                      //   0 = the producer's own (not comparable with capture stamps), 1 = the CAPTURE
+                                      //   clock of the perception frames (the SIL: CARLA's simulation time; the chair:
+                                      //   the autopilot's time + the time-sync offset). Consumers that place frames by
+                                      //   the odometry (the terrain memory) need 1 and keep >= 0.5 s of history,
+                                      //   interpolating the pose at a frame's capture stamp (road core/odom_history.hh)
 }
 
 interface senderReceiver OdometryFeed {
