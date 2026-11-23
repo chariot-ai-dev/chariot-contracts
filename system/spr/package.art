@@ -55,6 +55,9 @@ enum SprLayer {
                            //   0 on an observed cell = filled by the footprint splat only: the memory skips it)
     SIGMA_Z        = 15    // u8 cm: the direct points' z spread + the model's range sigma projected on z (255 = none)
     CAMS           = 16    // u8 bit set of the cameras (rig order fl, fr, rl, rr) that gave the direct points
+    ELEV_SIGMA     = 17    // the terrain memory's (SprTerrain): u8 cm, the fused elevation's sigma incl. the mono bias
+                           //   floor (255 = none)
+    AGE            = 18    // u8 0.1 s since the cell was last seen (255 = 25.5 s or more / never)
 }
 
 // M1 (percept-in-loop, design/M1-SURFACE.md, reviewed by chariot 2026-11-20): the ground_use layer's values.
@@ -274,6 +277,22 @@ message SprFrameHeader {
 
 interface senderReceiver SprFrameFeed {
     data SprFrameHeader header
+}
+
+// The terrain memory's output (SprTerrain, metis-worlds design/TERRAIN-MEMORY.md v2): the FUSED grid as an SPR frame
+// (the header + its RDS chunk on spr_terrain.fused), wrapped so it never reaches SprFrameFeed's receivers (their
+// pairers key on seq per producer). Grid in base_link at the frame's capture pose; stamp = the input frame's.
+message SprFused {
+    SprFrameHeader frame
+    uint64 in_seq                // the perception frame it fused last
+    uint32 kerb_cells            // cells KERB from the fused elevation
+    uint32 objects               // seen static objects (8-connected patches)
+    float  update_ms
+    float  odometer_m            // distance driven since the memory started
+}
+
+interface senderReceiver SprFusedFeed {
+    data SprFused fused
 }
 
 
@@ -702,5 +721,38 @@ node atomic SprLaneTruth {
         kinematic_hz : float = 10.0     // KINEMATIC mode (pascal, 2026-11-14): lanes are MAP truth, so with no SPR
                                         //   frame for 0.5 s (a kinematic sim: no cameras) the set is published from
                                         //   EgoState alone at this rate (seq 0, stamp = sim_ns); 0 = frames only
+    }
+}
+
+// The TERRAIN MEMORY (metis-worlds design/TERRAIN-MEMORY.md v2; impl/spr_terrain.hh, the numpy reference's port,
+// cell-for-cell parity: percept tools/terrain_parity.py): fuses the perception's SPR frames over time on the
+// odometry frame and publishes the fused grid (observed, class, class_conf, height_band, elevation, elevation_conf,
+// step, ELEV_SIGMA, AGE) per input frame on SprFusedFeed + its own RDS stream. Odometry = EgoState (x, y, heading
+// ENU; matched on sim_ns to the frame's stamp: one clock in the SIL), linearly interpolated. The chair only: the car
+// does not start it (its frames unchanged).
+node atomic SprTerrain {
+    tipc type=0xd017000c instance=0
+    requires_timers
+    requires_rds
+    tag = "SprM"
+    ports {
+        receiver header_in requires SprFrameFeed   // the perception's frames (any producer below)
+        receiver ego_in    requires EgoStateFeed   // contracts: the odometry
+        sender   fused_out provides SprFusedFeed
+        server   run       provides SprRunIf
+    }
+    params {
+        source_mode : string = "auto"   // auto (SIM_TRUTH frames = truth, else mono) | mono | truth
+        match_ms    : uint32 = 60       // the EgoStates bracketing the stamp within this, else the frame is skipped
+        base_dx     : float  = 0.0      // base_link's origin ahead of EgoState's point (m)
+        pix_deg     : float  = 1.0417   // the network's pixel angle (100 deg over 96 px: teacher stride 4; 48 px: 2.083)
+        // the rig (the reference's Rig(): x, y, z, yaw, pitch in base_link; bit i of SPR `cams` = camera i)
+        rig         : string = "0.36,0.28,0.75,25,-15;0.36,-0.28,0.75,-25,-15;0.05,0.24,0.95,140,-15;0.05,-0.24,0.95,-140,-15"
+    }
+    rds {
+        stream tm_truth  { role=reader from=spr_truth.frame     chunk_size=524288 history=4 }
+        stream tm_replay { role=reader from=spr_replayer.replay chunk_size=524288 history=4 }
+        stream tm_meteor { role=reader from=spr_meteor.grid     chunk_size=262144 history=4 }
+        stream fused     { role=writer chunk_size=524288 history=4 }
     }
 }
