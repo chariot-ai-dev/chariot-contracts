@@ -229,6 +229,13 @@ message PlanStatus {
     float       seen_ahead_m        // m: the OBSERVED floor along the planned path from the front bumper (the SPR grid's
                                     // observed layer + the short-term observed-free memory; the wc profile's seen-range
                                     // cap); < 0 = not computed (the car, and every run without the planner's seen_cap)
+    // the LIMIT made visible (pascal 2026-11-23, viz /plan/limit; appended): the limiting obstacle's near face on the
+    // path (map ENU; limit_face_ok false: none), and for a GRID limit the occupied cells that hit the footprint
+    bool        limit_face_ok
+    double      limit_face_x
+    double      limit_face_y
+    repeated float limit_cell_x [max_count:32]   // map ENU, the cell centres (the first 32)
+    repeated float limit_cell_y [max_count:32]
 }
 
 interface senderReceiver PlanStatusFeed {
