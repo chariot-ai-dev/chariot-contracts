@@ -583,3 +583,25 @@ interface clientServer RoadDomainIf {
 interface senderReceiver RoadReplyFeed {
     data RoadReply reply
 }
+
+// ---- the USER'S INPUT (chariot_ws docs/COOPERATIVE-DRIVING.md §6.1; the user 2026-11-23/24): the FORCE stick (it does not
+// move: load cells measure the pressure), the momentary override button, the emergency-stop event, per SOURCE. The feed
+// carries the force, NOT levels: quantisation happens at the wheelchair domain's port (§2b), so the rules own the levels.
+// Producers: the chair's joystick reader / MavCtrl (source 0), the radio link's switch (1), the SIL's viz page (2, VizBridge's
+// test-only sender), a card's script (3). Several at once: the passenger (0) wins over the radio operator (1); an estop of
+// any source stops. Hold-to-run: a producer that stops sending reads as released after 0.3 s.
+message UserInput {
+    uint32 seq
+    uint64 stamp_ns                   // the producer's steady clock
+    uint32 source                     // 0 joystick, 1 radio, 2 viz, 3 card
+    float  x                          // forward (+) / back force, normalised to the user's calibrated full scale, -1..1
+    float  y                          // left (+) / right force, -1..1
+    float  x_n                        // the raw force, N (0 where the source has none: viz, card)
+    float  y_n
+    bool   button                     // the momentary override button, held
+    bool   estop                      // the emergency-stop event
+}
+
+interface senderReceiver UserInputFeed {
+    data UserInput input
+}
