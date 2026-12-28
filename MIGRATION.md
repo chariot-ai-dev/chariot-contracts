@@ -50,3 +50,10 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 | Generated | `src/spr/lib/`, `src/spr/impl/` and `proto/system/spr/` (artheia 7f78e98, `gen-fc-lib system/spr/package.art --out src/spr --proto-out proto --ns ara::spr`), tracked and diffed by CI like the contracts package. |
 | Secrets | Full-history scan of the filtered history: no keys, tokens, key files or addresses. |
 | Tests | `test/spr_wire_test.cc`: the frame header with every repeated field at its cap (16 layers, 32 movers, 32 objects, 16 boundaries), an over-full count refused, the range set at 128 observations, and the enum values that fix the wire. |
+
+## 2026-12-29: P10 from spr perception-ext 39436fe (owner: merge the extension branch)
+
+- SprObject gains the P10 fields (SPR-EXTENSIONS §6): `filled`, `class_probs[16]`, `n_views`, `exist_logodds_c`, `z_bottom_cm`, the (x, y, yaw) pose covariance (upper triangle), and the variances of the extents and of `z_bottom`. Proto field numbers are 13 to 27, all after `source = 12`, so old decoders skip them.
+- The branch was rebased on 5dd0c62, the imported commit, without conflicts. Its `package.art` part is commit 78eeec1, with the original author kept. Its test part went to chariot-spatial.
+- The header's static nanopb max is now 14,197 B, up from 8,341 B. The limit is 65,000. `spr_wire_test` passes at every cap.
+- The fields are for the 3D-objects work on subject s-03e95497: multi-view mask hulls on the sides and stereo fusion at front and back.
