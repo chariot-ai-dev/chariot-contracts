@@ -1,0 +1,607 @@
+// contracts — the driving stack's interfaces: `.art` messages and interfaces ONLY,
+// no nodes (the user, 2026-11-13). Every component imports system.contracts.*;
+// components depend on contracts, never on each other. The perception frame (SPR)
+// keeps its own contract package, system.spr.
+//
+// A pg group is keyed on the WIRE name (system_contracts_<Message>): a producer and
+// its consumers must import the SAME package. Moving a message here renames its
+// wire name, so producer and consumers switch together.
+//
+// ---- FRAMES (written once; every conversion lives in C1, the simulator adapter) --
+//   map        ENU: x east, y north, z up; heading/yaw CCW from +x. CARLA's
+//              left-handed frame is converted ONCE, in C1 (carla_ws SimTick/SimEgo).
+//   base_link  the REAR-AXLE centre at ground; x forward, y left, z up.
+//   movers     yaw relative to the ego (spr's SprMover; see system.spr).
+//   No exceptions: every pose, heading and steer in this package is ENU (+ left).
+//
+// ---- STAMPS -------------------------------------------------------------------
+//   Every message carries the CAPTURE time of what it describes, in ns: sim time
+//   on CARLA, sensor time on the chair (fields *_ns / stamp_ns). Consumers predict
+//   from it. Wall-clock fields (EgoState.wall_ns, CLOCK_REALTIME) are MEASUREMENTS
+//   for latency, never the time base.
+//   Answering messages name what they answer (AckermannCmd.run/tick/frame = the
+//   EgoState it answers; Trajectory.tick = the EgoState it was planned from).
+//
+// ---- OWNERS (each contract was moved here verbatim, agreed with its owner) -------
+//   EgoState, Trajectory, BehaviourCmd   planner (was wayplan; bond004), from system.wayplan (eab373b)
+//   PlanStatus                           planner (bond004), from system.wayplan (be48de7)
+//   AckermannCmd, ControlDiagnostics     carla_ws (bond003), from system.carla (c01fa81, dd6ea80)
+//   Route                                planner (bond004), step 8
+//   RouteCmd, TrafficControlSet          bond004's text (G3, G1), pascal's ruling 2026-11-13;
+//                                        TrafficControlSet merged with bond003's producer fields
+//   BehaviourKind PASS_OPPOSITE          G5, pascal's ruling 2026-11-13
+//   SprLaneSet (+ SprSource)             spr (bond002), from system.spr (day0 0d20f59), step 10
+//   Changed in the step 8 regen (pascal's rulings): EgoState to ENU rear axle
+//   (heading, steer + left; yaw_deg, wheel_deg gone), AckermannCmd.steer + left.
+//   Named, defined when their producers exist: Limits (the safety level).
+
+package system.contracts
+
+
+// ---- ego state (producer: C1 SimEgo; consumers: planner, controller, SprTruth, viz)
+// ENU "map", the REAR-AXLE centre at ground, converted ONCE in C1 (SimEgo /
+// SimTick / KinSim). The step 8 regen (pascal's ruling c; fields as bond003
+// proposed, bond004 agreed): heading replaces yaw_deg, steer is the measured
+// front-wheel angle (replaces the normalized control steer and wheel_deg), so a
+// stale consumer fails to compile instead of reading CARLA degrees.
+message EgoState {
+    uint32 run                        // run index (one LoadWorld per run)
+    uint32 tick                       // tick index within the run, 0..
+    uint64 frame                      // CARLA frame of this state
+    uint64 sim_ns                     // simulation time, ns (snapshot): the capture time
+    double x                          // m, ENU, the rear-axle centre
+    double y
+    double z                          // m, the ground under the rear axle
+    double heading                    // rad, ENU, CCW from +x
+    float  speed                      // m/s, along heading
+    float  accel                      // m/s^2, along heading
+    float  steer                      // rad at the front wheels, + = LEFT (measured)
+    float  throttle                   // [0, 1] as applied
+    float  brake                      // [0, 1] as applied
+    uint64 wall_ns                    // CLOCK_REALTIME when the client learned of
+                                      // this frame (latency from capture: a
+                                      // chunk's frame_id -> this wall time)
+    float  yaw_rate                   // rad/s, + = LEFT (ENU), measured: the actor's angular velocity
+                                      // (the car), the plant's (the chair's kinematic plant; appended
+                                      // 2026-11-22, pascal: replaces the chair's "equivalent steer")
+}
+
+interface senderReceiver EgoStateFeed {
+    data EgoState state
+}
+
+// The base's ODOMETRY (pascal 2026-11-23, the wheelchair): the pose + twist the controller closes its loop on, at
+// the odometry's own rate (50 Hz) and stamp, NOT tied to camera frames (the planner, the perception and the
+// recordings keep the frame EgoState, paired with the images). Producers: the CARLA SIL's ChairSim (the plant's
+// state); on the real chair MavCtrl (ArduRover's LOCAL_POSITION_NED + ATTITUDE: the wheel odometry / EKF local
+// position). Its own type (own pg group): a second EgoState producer would mix into the frame feed.
+message Odometry {
+    uint32 seq
+    uint64 stamp_ns                   // the producer's clock (ChairSim: the plant's; MavCtrl: the autopilot's boot time)
+    uint32 frame_id                   // 0 = "odom" (the start pose's ENU; the SIL: = CARLA's ENU world), 1 = "map"
+    double x                          // m, the base_link origin (the chair: the drive-wheel axle centre)
+    double y
+    double heading                    // rad, CCW from +x
+    float  speed                      // m/s along heading (+ forward)
+    float  yaw_rate                   // rad/s, + = LEFT
+    uint32 clock                      // stamp_ns's clock (appended 2026-11-23, TERRAIN-MEMORY.md v2 §3 "one clock"):
+                                      //   0 = the producer's own (not comparable with capture stamps), 1 = the CAPTURE
+                                      //   clock of the perception frames (the SIL: CARLA's simulation time; the chair:
+                                      //   the autopilot's time + the time-sync offset). Consumers that place frames by
+                                      //   the odometry (the terrain memory) need 1 and keep >= 0.5 s of history,
+                                      //   interpolating the pose at a frame's capture stamp (road core/odom_history.hh)
+}
+
+interface senderReceiver OdometryFeed {
+    data Odometry odom
+}
+
+
+// ---- trajectory (producer: C5 TrajPlanner / TrajSource; consumers: controller, viz)
+// Frame "map" = ENU (x east, y north, heading CCW from +x); x, y, heading at
+// the REAR-AXLE centre. The controller interpolates by sim time
+// (stamp_ns + time_from_start), never by index; it tracks the last
+// trajectory while fresh (stale 300 ms: hold speed + comfort decel; 1 s:
+// decel_max to a stop).
+message TrajectoryPoint {
+    double x
+    double y
+    double heading                    // rad, ENU, CCW from +x
+    double curvature                  // 1/m, signed (+ left)
+    double velocity                   // m/s along the path
+    double acceleration               // m/s^2 along the path
+    double time_from_start            // s, strictly increasing
+}
+
+message Trajectory {
+    uint64 stamp_ns                   // sim time of the state the plan starts from
+    uint32 sequence                   // the planner's cycle counter
+    uint32 run
+    uint32 tick                       // the EgoState.tick it was planned from
+    repeated TrajectoryPoint points [max_count:80]
+}
+
+interface senderReceiver TrajectoryFeed {
+    data Trajectory traj
+}
+
+
+// ---- the behaviour command (day0 step 2; metis-worlds road/docs/PLANNER.md 1) ----
+// The behaviour level decides WHAT (lane, go / yield, pace); the trajectory
+// level (TrajPlanner) decides HOW; the safety level caps. ONE command per
+// decision; a NEW seq is a new decision (a lane change is resolved once per
+// seq). Whatever the command, the planner never plans into an obstacle on its
+// path: KEEP still stops behind a parked car and follows a slower one (the
+// IDM against every obstacle ahead). Without any command the planner KEEPs.
+// Producer: the Metis road family (paused); BehaviourStub (a script) now.
+enum BehaviourKind {
+    KEEP         = 0     // keep the lane at v_target (0 = the lane's limit)
+    FOLLOW       = 1     // follow lead_id (0 = the nearest in the lane) at time_gap / min_gap
+    STOP_AT      = 2     // stop the front bumper min_gap before (x, y), projected on the lane
+    YIELD        = 3     // as STOP_AT at the yield line (x, y); the behaviour level releases
+                         // it with the next command when yield_id has passed
+    CHANGE_LEFT  = 4     // change to the same-direction lane on the left (lane map), then keep
+    CHANGE_RIGHT = 5
+    PASS_OPPOSITE = 6    // G5 (pascal's ruling, 2026-11-13): pass lead_id (0 = the nearest
+                         // blocker in the lane) through the OPPOSITE-direction lane on the
+                         // left, then back to the origin lane; not a CHANGE_LEFT (that one
+                         // only takes a same-direction lane)
+}
+
+message BehaviourCmd {
+    uint64        stamp_ns            // sim time of the decision
+    uint32        seq                 // the decision counter
+    BehaviourKind kind
+    float         v_target            // m/s, a cap on the lane's limit (0 = the limit); every kind
+    uint32        lead_id             // FOLLOW: SprMover.id (0 = the nearest in the lane)
+    float         time_gap            // FOLLOW: s (0 = the planner's default, 1.5)
+    float         min_gap             // FOLLOW / STOP_AT / YIELD: m, bumper to target
+                                      // (0 = the defaults: 4.0 behind a car, 0.5 at a line)
+    double        x                   // STOP_AT / YIELD: the point, map ENU
+    double        y
+    uint32        yield_id            // YIELD: the mover yielded to (0 = any): the record
+    string        source [max_size:16]   // who decided ("stub", "metis.road")
+    string        reason [max_size:32]   // why, for the record
+}
+
+interface senderReceiver BehaviourFeed {
+    data BehaviourCmd cmd
+}
+
+
+// ---- the planner's STATUS (day0 step 3; pascal's review of step 2) ---------
+// One per Trajectory (same stamp_ns / sequence): what the planner did with the
+// command and why. The planner never re-decides the behaviour; it REPORTS:
+// its refusals (a lane change with no gap: it keeps its lane), the yield state
+// (has yield_id crossed: the behaviour level releases the YIELD), and the
+// obstacle that limits the speed. Here until the contracts package exists.
+enum PlanState {
+    PLAN_OK           = 0   // the OCP's trajectory
+    PLAN_HOLD         = 1   // the run's start: v = 0 at the ego
+    PLAN_STANDSTILL   = 2   // the ego stands: the lane plan (no OCP at v = 0)
+    PLAN_OCP_FALLBACK = 3   // the OCP failed or left its reference: the lane plan
+    PLAN_LANE         = 4   // planner "lane": the lane plan by configuration
+}
+
+enum LimitKind {
+    LIMIT_NONE      = 0     // the lane's limit / the command's v_target only
+    LIMIT_LEAD      = 1     // a mover ahead on the path (follow / stop behind)
+    LIMIT_STATIC    = 2     // a static object on the path
+    LIMIT_STOP_LINE = 3     // a STOP_AT / YIELD point
+    LIMIT_CROSSING  = 4     // a mover crossing into the path
+}
+
+enum ChangeState {
+    CHANGE_NONE           = 0
+    CHANGE_ACTIVE         = 1   // started, moving to the target lane
+    CHANGE_DONE           = 2   // on the target lane
+    CHANGE_REFUSED_NO_GAP = 3   // no trajectory into the target lane is free of the
+                                // predicted movers: the lane is kept (re-checked each
+                                // cycle while the command stands)
+    CHANGE_REFUSED_NO_LANE = 4  // no same-direction lane on that side
+    CHANGE_ABORTED        = 5   // a started change lost its gap: back to the origin lane,
+                                // change_blocker = the mover
+    CHANGE_ABORT_BLOCKED  = 6   // neither the target nor the origin trajectory is free:
+                                // the lane being entered is kept, braking to the limiting
+                                // mover; change_blocker = it
+}
+
+message PlanStatus {
+    uint64      stamp_ns            // = the Trajectory's (sim time of the state planned from)
+    uint32      sequence            // = the Trajectory's
+    uint32      run
+    uint32      tick
+    uint32      cmd_seq             // the BehaviourCmd applied (0: none received: KEEP)
+    BehaviourKind cmd
+    PlanState   state
+    float       plan_ms             // wall time of the cycle
+    sint32      lane                // the lane map's lane the plan starts on
+    float       lateral             // the ego's offset from its lane centre, m (+ left)
+    LimitKind   limit               // what limits the speed now
+    uint32      limit_id            // its id (SprMover.id; static objects 100000 + id; 0 a line)
+    float       limit_gap           // m, the ego's front bumper to it along the path
+    float       limit_v             // m/s, its speed along the path
+    float       stop_margin_plan    // m, the plan's closest front bumper to the stop line (+ before)
+    float       stop_margin_ego     // m, the ego's front bumper to the stop line now (+ before)
+    uint32      yield_id            // YIELD: the mover yielded to
+    sint32      yield_crossed       // -1 not a YIELD / not seen, 0 not yet, 1 crossed
+    ChangeState change
+    sint32      change_target_lane  // -1: none
+    uint32      change_blocker      // the mover that refused the change
+    uint32      n_obstacles         // obstacles fresh this cycle
+    uint32      n_path              // of them on the path
+    uint32      n_inconsistent      // static objects over the ego's footprint (dropped)
+    string      reason [max_size:48]
+    float       seen_ahead_m        // m: the OBSERVED floor along the planned path from the front bumper (the SPR grid's
+                                    // observed layer + the short-term observed-free memory; the wc profile's seen-range
+                                    // cap); < 0 = not computed (the car, and every run without the planner's seen_cap)
+    // the LIMIT made visible (pascal 2026-11-23, viz /plan/limit; appended): the limiting obstacle's near face on the
+    // path (map ENU; limit_face_ok false: none), and for a GRID limit the occupied cells that hit the footprint
+    bool        limit_face_ok
+    double      limit_face_x
+    double      limit_face_y
+    repeated float limit_cell_x [max_count:32]   // map ENU, the cell centres (the first 32)
+    repeated float limit_cell_y [max_count:32]
+}
+
+interface senderReceiver PlanStatusFeed {
+    data PlanStatus status
+}
+
+
+// ---- the route (bond004, step 8): the committed lane chain, a planner product
+// (it localizes on it and builds its reference along it every cycle). One per
+// Trajectory (same stamp_ns / sequence). Viz draws it from the lane-map file.
+message Route {
+    uint64 stamp_ns                   // = the Trajectory's
+    uint32 sequence                   // = the Trajectory's
+    repeated sint32 lanes [max_count:16]   // lane ids of the lane-map file, from the ego's lane on
+    double s_start                    // m, the ego's s on lanes[0]
+    sint32 target_lane                // a change's target lane, -1: none
+}
+
+interface senderReceiver RouteFeed {
+    data Route route
+}
+
+
+// ---- the route COMMAND (bond004, G3; verbatim): the route the planner is asked to
+// follow, an INPUT. Route above is the planner's OUTPUT (its committed lane chain): a
+// harness publishing Route would feed the planner its own output, hence a separate
+// message. Producer: the harness (bond003 Scenario / bond007 acceptance) from the
+// scenario's route; consumer: TrajPlanner (waypoints -> lanes on its own lane map, else
+// the turns at each fork, else its junction policy).
+enum RouteTurn {
+    TURN_STRAIGHT = 0
+    TURN_LEFT     = 1
+    TURN_RIGHT    = 2
+}
+
+message RouteCmd {
+    uint64 stamp_ns                   // sim time of the decision
+    uint32 seq                        // a new route = a new seq
+    repeated double wx [max_count:64] // map ENU (the harness converts CARLA's route: x, -y),
+    repeated double wy [max_count:64] // in driving order
+    repeated RouteTurn turns [max_count:32]   // OR/AND the turn per junction, in order
+    string source [max_size:16]
+}
+
+interface senderReceiver RouteCmdFeed {
+    data RouteCmd route
+}
+
+
+// ---- traffic controls (G1; pascal's ruling 2026-11-13): CARLA's OWN traffic-light /
+// stop-sign state as TRUTH, no perception. bond004's TrafficControlSet verbatim, merged
+// with what bond003 produces from bond001's TrafficSignals draft (marked "merged").
+// Producer: C1 SimTick (stop waypoints cached at spawn, state + elapsed time from the
+// world snapshot); consumer: TrajPlanner (a stop line on its path: red, or yellow when
+// it can stop at <= its comfort decel; a stop sign: stop, hold 1 s at standstill, go).
+// One set per EgoState tick, even when empty (like SprMoverSet).
+enum ControlKind {
+    CTRL_LIGHT      = 0
+    CTRL_STOP_SIGN  = 1
+    CTRL_YIELD_SIGN = 2
+}
+
+enum LightState {
+    LIGHT_UNKNOWN = 0               // also every sign (lights only)
+    LIGHT_RED     = 1
+    LIGHT_YELLOW  = 2
+    LIGHT_GREEN   = 3
+    LIGHT_OFF     = 4
+}
+
+message TrafficControl {
+    uint32 id                         // CARLA actor id
+    ControlKind kind
+    LightState state                  // lights only
+    float  time_in_state              // s, lights (CARLA's elapsed time)
+    repeated double stop_x [max_count:8]   // map ENU: the stop line, one point per affected
+    repeated double stop_y [max_count:8]   // lane (CARLA GetStopWaypoints / a sign's trigger volume)
+    // merged (bond003 produces them):
+    float  remaining_s                // s until the light changes; -1: unknown, frozen, or a sign
+    repeated sint32 stop_road [max_count:8]   // OpenDRIVE road / lane of each stop point,
+    repeated sint32 stop_lane [max_count:8]   // in stop_x's order
+    float  distance                   // m along the ego's path (its Route when one is in, else its
+                                      // lane, the straightest branch at junctions), rear axle ->
+                                      // this control's stop line on that path; -1: not on the path
+    bool   affects_ego                // the ego is in its trigger volume (vehicle.get_traffic_light())
+}
+
+message TrafficControlSet {
+    uint64 stamp_ns                   // sim time
+    uint64 frame
+    repeated TrafficControl controls [max_count:32]   // within a range of the ego (a SimTick
+                                      // param, ~150 m), nearest first by distance (-1 last)
+    // merged: the EgoState this set belongs to (the checker links them)
+    uint32 run
+    uint32 tick
+}
+
+interface senderReceiver TrafficControlFeed {
+    data TrafficControlSet set
+}
+
+
+// ---- actuation command (producer: C6 Controller; consumer: C1 SimTick)
+message AckermannCmd {
+    uint32 run
+    uint32 tick                       // the EgoState.tick this answers
+    uint64 frame                      // the EgoState.frame this answers
+    float  steer                      // rad at the front wheels, + = LEFT (ENU; was + right
+                                      // in system.carla: C1 negates it for CARLA)
+    float  steer_speed                // rad/s
+    float  speed                      // m/s
+    float  accel                      // m/s^2
+    float  jerk                       // m/s^3
+    uint32 path                       // 0 = Ackermann (above: speed target,
+                                      //     accel = the magnitude limit);
+                                      // 1 = raw VehicleControl (throttle/brake);
+                                      // 2 = acceleration command: accel is the
+                                      //     SIGNED desired acceleration (the
+                                      //     controller owns the speed loop),
+                                      //     speed the target (stop logic)
+                                      // 3 = unicycle (the wheelchair, chariot design/KINEMATIC-PLANT.md):
+                                      //     speed = the body speed COMMAND at base_link (m/s, the
+                                      //     controller owns the speed loop), yaw_rate = the yaw rate
+                                      //     command; steer unused (0); accel = the signed acceleration
+                                      //     behind speed (diagnostic)
+    float  throttle                   // path 1 only, [0, 1]
+    float  brake                      // path 1 only, [0, 1]
+    float  yaw_rate                   // path 3 only: rad/s, + = LEFT (ENU); 0 otherwise (the car)
+}
+
+interface senderReceiver AckermannCmdFeed {
+    data AckermannCmd cmd
+}
+
+
+// ---- controller diagnostics (producer: C6 Controller; consumers: viz, tests)
+// The controller's diagnostics (INTEGRATION.md 3.4): what it tracked and how
+// well, per cycle; for viz and the tests. ENU "map", rear axle, like the
+// Trajectory. (Moved from system.carla, carla_ws day0 dd6ea80.)
+message ControlDiagnostics {
+    uint32 run
+    uint32 tick                       // the EgoState.tick answered
+    uint64 frame
+    uint64 sim_ns                     // the state's sim time
+    double x                          // the ego's rear axle, ENU
+    double y
+    double heading                    // rad, ENU
+    float  v                          // m/s
+    float  v_ref                      // the reference speed (by sim time)
+    float  a_ref                      // the reference acceleration
+    float  a_cmd                      // the commanded acceleration (after limits, jerk)
+    float  jerk_cmd                   // m/s^3, of a_cmd
+    float  steer                      // rad at the wheels, + left
+    float  lat_err                    // m, + = the path lies to the LEFT of the ego
+    float  head_err                   // rad, ego heading - path heading
+    float  speed_err                  // m/s, v - v_ref
+    double target_x                   // pure pursuit's target point, ENU
+    double target_y
+    float  lookahead                  // m
+    uint32 traj_sequence              // the trajectory tracked
+    uint32 traj_tick
+    uint32 stale                      // 0 fresh, 1 hold (> 300 ms), 2 stop (> 1 s)
+}
+
+interface senderReceiver ControlDiagnosticsFeed {
+    data ControlDiagnostics diag
+}
+
+
+// ---- lanes (bond002, spr day0 0d20f59 system/spr/package.art '// ---- lanes', SPR.md 2.3c;
+// moved VERBATIM, pascal step 10): lane ground truth now (CARLA's .xodr through LibCarla,
+// offline), camera lanes later. Producer: spr SprLaneTruth (one SprLaneSet per SPR frame,
+// from EgoState); consumers: planner, viz, tests.
+// SprSource moves with it, verbatim (spr imports contracts, so contracts cannot import spr):
+// spr's SprFrameHeader uses this one from now on.
+enum SprSource {
+    PERCEPTION = 0
+    SIM_TRUTH  = 1
+    REPLAY     = 2
+}
+
+enum SprLaneMarking {
+    LM_UNKNOWN = 0
+    LM_NONE = 1
+    LM_SOLID = 2
+    LM_BROKEN = 3
+    LM_SOLID_SOLID = 4
+    LM_SOLID_BROKEN = 5
+    LM_BROKEN_SOLID = 6
+    LM_BROKEN_BROKEN = 7
+    LM_BOTTS_DOTS = 8
+    LM_GRASS = 9
+    LM_CURB = 10
+    LM_OTHER = 11
+}             // OpenDRIVE roadMark types; left-right order
+enum SprLaneColor {
+    LC_UNKNOWN = 0
+    LC_WHITE = 1
+    LC_YELLOW = 2
+    LC_BLUE = 3
+    LC_GREEN = 4
+    LC_RED = 5
+    LC_OTHER = 6
+}
+enum SprLaneKind {
+    LK_DRIVING = 0
+    LK_SHOULDER = 1
+    LK_PARKING = 2
+    LK_BIKING = 3
+    LK_SIDEWALK = 4
+    LK_OTHER = 5
+}
+enum SprStopKind {
+    SK_UNKNOWN = 0
+    SK_STOP_SIGN = 1
+    SK_TRAFFIC_LIGHT = 2
+    SK_YIELD = 3
+}
+
+message SprPolyline {
+    repeated sint32 xy_cm [max_count:64]   // x0, y0, x1, y1, ... base_link cm; ordered ALONG the lane's direction
+}
+message SprLaneBoundary {
+    uint32         id                   // frame-local; equal ids across frames = the same boundary (source keys)
+    SprLaneMarking marking
+    SprLaneColor   color
+    uint32         conf                 // 0..255 (truth: 255)
+    SprPolyline    line
+}
+message SprLane {
+    uint32      id                      // frame-local, stable across frames while in view (from road/section/lane)
+    SprLaneKind kind
+    sint32      direction               // +1: traffic along the ego's heading, -1: against
+    uint32      left_boundary           // ids in this set's boundaries (0: none); left/right in the lane's own direction
+    uint32      right_boundary
+    uint32      left_lane               // the neighbours (0: none); same or opposite direction, see their `direction`
+    uint32      right_lane
+    repeated uint32 successors   [max_count:4]   // lanes that continue it (junction branches)
+    repeated uint32 predecessors [max_count:4]
+    bool        in_junction
+    uint32      junction_id             // 0: not in a junction
+    float       width_m                 // at the point nearest the ego
+    float       speed_limit_mps         // 0: unknown
+    uint32      conf
+    SprPolyline centre                  // the centre line, along `direction`
+    uint64      source_key              // the source's own id (CARLA: road_id << 32 | section << 16 | lane_id&0xffff)
+}
+message SprStopLine {
+    uint32      id
+    uint32      lane                    // the lane it stops
+    SprStopKind kind
+    uint32      signal_id               // the traffic light / sign actor (0: none)
+    SprPolyline line                    // 2 vertices, across the lane
+}
+message SprCrosswalk {
+    uint32      id
+    SprPolyline outline                 // a closed polygon (the last vertex joins the first)
+}
+message SprLaneSet {
+    uint64     seq                      // = the SPR frame's seq it belongs to (0: published without a frame)
+    uint64     stamp_ns                 // capture, as the frame
+    uint64     capture_wall_ns
+    SprSource  source                   // SIM_TRUTH now, PERCEPTION later
+    uint32     ego_lane                 // the lane under base_link (0: none / off road)
+    float      ego_lateral_m            // base_link's offset from ego_lane's centre, + left
+    float      ego_heading_rad          // base_link's heading relative to ego_lane's tangent, + left
+    float      ahead_m                  // the window used: 60
+    float      behind_m                 //                  20
+    repeated SprLane         lanes       [max_count:32]
+    repeated SprLaneBoundary boundaries  [max_count:32]
+    repeated SprStopLine     stop_lines  [max_count:8]
+    repeated SprCrosswalk    crosswalks  [max_count:8]
+}
+
+interface senderReceiver SprLaneFeed {
+    data SprLaneSet set
+}
+
+
+
+// ---- the ROAD DOMAIN's external interface (P3, session 2026-11-14): metis-agent's two
+// interfaces (docs/DESIGN.md), served by the road domain component (bond) and reached
+// from a sidecar (the CHAT sidecar, bond008) through Theia com's TLS gateway
+// (services/com/proto/gateway.proto: Call / Stream, these messages as raw bytes).
+// Shapes: bond008's proposal (/bigdata/work/bond008/gateway-proposal.md) verbatim,
+// prefixed Road*; RoadMark.ns0/ns1 by bond (viz's replay bar holds sim_ns).
+//   intent interface   Submit(RoadIntent) -> RoadAck (accepted now, or refused at once:
+//                      unknown verb, not active); every later result arrives on RoadReplyFeed
+//   state / REPL       Read(RoadRead) -> RoadReadOut (state | ctx | events(k0,k1) | why(atom)
+//                      | findings), Mark(RoadMark) -> RoadAck
+//   replies            RoadReplyFeed: every generic reply by seq (result done | refused |
+//                      expired | progress by id, event, quiescence, surprise, notice, error)
+//                      as DESIGN.md's JSON; seq monotonic per run (the domain's)
+message RoadIntent {
+    string id        [max_size:64]      // the client's id: every reply to it carries it
+    string domain    [max_size:32]      // e.g. "task"
+    string verb      [max_size:32]      // e.g. "LANE"
+    string args_json [max_size:1024]    // e.g. {"side":"LEFT"}
+}
+
+message RoadAck {
+    string id     [max_size:64]
+    string status [max_size:16]         // accepted | refused
+    string reason [max_size:256]
+}
+
+message RoadReply {
+    uint64 seq                          // monotonic per run (the domain's), for resume
+    string json [max_size:8192]         // DESIGN.md's generic reply; carries k, sim_ns, ...
+}
+
+message RoadRead {
+    string tool      [max_size:32]      // state | ctx | events | why | findings
+    string domain    [max_size:32]
+    string args_json [max_size:1024]
+}
+
+message RoadReadOut {
+    string status [max_size:16]         // applied | failed
+    string output [max_size:16384]      // the kernel's read-out (scrubbed, capped)
+}
+
+message RoadMark {
+    uint32 n                            // the mark's number
+    string edge  [max_size:32]          // start | stop | once:KIND | move
+    uint64 k0                           // at the vehicle's k (tick); 0 = unset
+    uint64 k1
+    string words [max_size:512]         // the tester's words
+    uint64 ns0                          // OR sim_ns (viz's replay bar); 0 = unset, k0/k1 win
+    uint64 ns1
+}
+
+interface clientServer RoadDomainIf {
+    operation Submit(in i:RoadIntent) returns RoadAck
+    operation Read(in r:RoadRead) returns RoadReadOut
+    operation Mark(in m:RoadMark) returns RoadAck
+}
+
+interface senderReceiver RoadReplyFeed {
+    data RoadReply reply
+}
+
+// ---- the USER'S INPUT (chariot_ws docs/COOPERATIVE-DRIVING.md §6.1; the user 2026-11-23/24): the FORCE stick (it does not
+// move: load cells measure the pressure), the momentary override button, the emergency-stop event, per SOURCE. The feed
+// carries the force, NOT levels: quantisation happens at the wheelchair domain's port (§2b), so the rules own the levels.
+// Producers: the chair's joystick reader / MavCtrl (source 0), the radio link's switch (1), the SIL's viz page (2, VizBridge's
+// test-only sender), a card's script (3). Several at once: the passenger (0) wins over the radio operator (1); an estop of
+// any source stops. Hold-to-run: a producer that stops sending reads as released after 0.3 s.
+message UserInput {
+    uint32 seq
+    uint64 stamp_ns                   // the producer's steady clock
+    uint32 source                     // 0 joystick, 1 radio, 2 viz, 3 card
+    float  x                          // forward (+) / back force, normalised to the user's calibrated full scale, -1..1
+    float  y                          // left (+) / right force, -1..1
+    float  x_n                        // the raw force, N (0 where the source has none: viz, card)
+    float  y_n
+    bool   button                     // the momentary override button, held
+    bool   estop                      // the emergency-stop event
+}
+
+interface senderReceiver UserInputFeed {
+    data UserInput input
+}

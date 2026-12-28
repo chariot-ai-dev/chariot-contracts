@@ -1,0 +1,18 @@
+name: contracts
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  checker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.10"}
+      - run: pip install pytest pyyaml
+      - name: the checker's own tests
+        run: python -m pytest -q tools/
+      - name: every committed golden passes its checker
+        run: for d in golden/*/; do python tools/check.py "$d"; done
+      - name: no tracked path overrides or sibling paths
+        run: "! grep -rnE 'local_path_override|\\.\\./\\.\\./theia' --include=MODULE.bazel --include=*.bazel --include=.bazelrc ."
+# The Bazel wire test needs Theia from the master lock; it runs in the master CI once
+# chariot-contracts and theia are lock entries (ADR-006).
