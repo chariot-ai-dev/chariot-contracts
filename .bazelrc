@@ -13,4 +13,6 @@ build:linux --compiler=gcc
 build --config=linux
 
 # Developer overlays (chariot/scripts/lock.py dev-flags), never tracked.
+# This host: output root and caches (untracked, e.g. startup --output_user_root=...)
+try-import %workspace%/.bazelrc.host
 try-import %workspace%/.bazelrc.user

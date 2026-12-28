@@ -37,3 +37,4 @@ bazel-*
 .venv/
 .bazelrc.user
 .pytest_cache/
+.bazelrc.host
