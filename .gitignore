@@ -8,7 +8,6 @@
 # codegen (regen every gen-fc-lib). Its impl/ is WRITE-ONCE — the
 # user owns the handler bodies + state structs + that BUILD after first emit — so
 # src/impl/ is TRACKED (re-included) while src/lib/ is ignored.
-/src/lib/
 !/src/impl/
 # Proto: the .pb.{c,h} are BUILT by the nanopb genrule (never committed). The
 # .proto/.options are codegen too, but the hand-written shim BUILDs + the package's
@@ -16,8 +15,8 @@
 /proto/*
 !/proto/BUILD.bazel
 !/proto/system/
-/proto/system/contracts/*
-!/proto/system/contracts/BUILD.bazel
+# chariot: src/lib and proto/system/contracts ARE tracked (generated, checked by CI: consumers fetch
+# this repository at a commit through the master lock and cannot run codegen; ADR-006).
 /install/
 /dist/
 /deploy/certs/

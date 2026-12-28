@@ -11,7 +11,7 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 | Secrets | Full-history scan (`git log -p --all`) for private keys, GitHub, Hugging Face and AWS tokens, Slack tokens and password literals: **none**. No `.key/.pem/.crt/.p12` file was ever committed. `clients/gate_road_gateway.py` takes a certificate directory as an argument. |
 | Removed | `.theia`, `.mcp.json` and `local_setup.sh`: sibling-path developer config (`../../theia`). The `local_path_override` for `pero_theia` is replaced by master lock resolution (ADR-006). |
 | Changed | Module `contracts` → `chariot_contracts` (lock module id). `.bazelversion` 9.1.0 → 9.1.1 (the master's). `.bazelrc` imports an untracked `.bazelrc.user` overlay. |
-| Generated, not committed | `src/lib/` and `proto/system/contracts/contracts.{proto,options}` (artheia gen-fc-lib), `MODULE.bazel.lock` (the master lock enforces resolution; ADR-006) |
+| Generated | `src/lib/` and `proto/system/contracts/contracts.{proto,options}` (artheia gen-fc-lib) are now **tracked**, because consumers fetch this repository at a commit through the master lock and cannot run codegen. CI regenerates them with artheia `d210760` (the Theia lock's submodule) and fails on any difference. `MODULE.bazel.lock` stays untracked here (the master lock enforces resolution; ADR-006). |
 | Compatibility | Wire names and field numbers are unchanged. Consumers in chariot_ws resolve the older `136b615`; `43494de` only adds fields with defaults (EgoState.yaw_rate, UserInput). Each consumer migration switches to `@chariot_contracts` and re-runs its own tests. |
 | Archive pointer | perotheia-packages/contracts stays as is until migration acceptance |
 

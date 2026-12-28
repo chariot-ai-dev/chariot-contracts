@@ -12,6 +12,12 @@ jobs:
         run: python -m pytest -q tools/
       - name: every committed golden passes its checker
         run: for d in golden/*/; do python tools/check.py "$d"; done
+      - name: generated codegen is current (artheia at the Theia lock's submodule commit)
+        run: |
+          pip install "artheia @ git+https://github.com/perotheia/artheia.git@d210760983964d32170952e872aa094625d49aa0"
+          artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts
+          artheia parse system/system.art
+          git diff --exit-code -- src proto
       - name: no tracked path overrides or sibling paths
         run: "! grep -rnE 'local_path_override|\\.\\./\\.\\./theia' --include=MODULE.bazel --include=*.bazel --include=.bazelrc ."
 # The Bazel wire test needs Theia from the master lock; it runs in the master CI once
