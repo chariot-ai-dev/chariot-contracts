@@ -15,9 +15,16 @@ jobs:
       - name: generated codegen is current (artheia at the Theia lock's submodule commit)
         run: |
           pip install "artheia @ git+https://github.com/perotheia/artheia.git@d210760983964d32170952e872aa094625d49aa0"
-          artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts
-          artheia parse system/system.art
-          git diff --exit-code -- src proto
+          # Regenerate in a clean export with the generated trees removed, then compare the
+          # WHOLE trees: new, obsolete and changed files all fail (git diff alone misses
+          # untracked outputs). The generator writes workspace-relative labels, so it runs in
+          # the export's root.
+          T=$(mktemp -d); git archive HEAD | tar -x -C "$T"
+          rm -rf "$T/src/lib" "$T/proto/system/contracts"
+          (cd "$T" && artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts \
+                   && artheia parse system/system.art)
+          diff -r "$T/src/lib" src/lib
+          diff -r "$T/proto/system/contracts" proto/system/contracts
       - name: no tracked path overrides or sibling paths
         run: "! grep -rnE 'local_path_override|\\.\\./\\.\\./theia' --include=MODULE.bazel --include=*.bazel --include=.bazelrc ."
 # The Bazel wire test needs Theia from the master lock; it runs in the master CI once
