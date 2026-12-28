@@ -1,0 +1,758 @@
+// spr — the structured perception representation (docs/SPR.md) as a Theia PACKAGE.
+//
+// Step 1 slice (2026-11-12, bond002): the frame's HEADER rides TIPC + nanopb as
+// SprFrameHeader on the SprFrameFeed sender/receiver interface; its BULK (the grid
+// layers) rides ara::rds (iceoryx, zero copy) as ONE self-describing chunk per
+// frame (impl/spr_wire.hh: SprChunkHeader + layer table + the layer planes). The
+// header and the chunk are tied by `seq` (and carry the same `stamp_ns`).
+// The producer/consumer pair in the tester measures the contract and the latency.
+//
+// Codegen: artheia gen-fc-lib system/spr/package.art --out src --proto-out proto --ns ara::spr
+
+package system.spr
+
+import system.contracts.*   // EgoState (SprLaneTruth: the ego's pose in ENU, the rear axle)
+
+
+// ---- enums ----------------------------------------------------------------
+// gen-proto scopes each value with its enum (proto label SprProfile_WC), but the
+// generated codecs ALSO alias every value flat into ara::spr (ara::spr::WC), so
+// value names must be unique across the whole package (hence LAYER_NONE /
+// DTYPE_NONE, not NONE twice).
+
+enum SprSource {
+    PERCEPTION = 0
+    SIM_TRUTH  = 1
+    REPLAY     = 2
+}
+
+// SPR.md §2.1. The spec has `string profile`; a fixed enum is cheaper in nanopb
+// (no char[] to size) and a consumer must match it exactly anyway.
+enum SprProfile {
+    PROFILE_UNSET = 0
+    WC    = 1      // 160 x 160 at 0.10 m
+    ROAD  = 2      // 200 x 200 at 0.40 m
+}
+
+// SPR.md §2.2: the named physical layers. A layer is identified by this id,
+// not by a string name (the spec's `name`).
+enum SprLayer {
+    LAYER_NONE     = 0
+    OBSERVED       = 1
+    CLASS          = 2
+    CLASS_CONF     = 3
+    HEIGHT_BAND    = 4
+    ELEVATION      = 5
+    ELEVATION_CONF = 6
+    SLOPE_X        = 7
+    SLOPE_Y        = 8
+    STEP           = 9
+    SURFACE        = 10
+    ROUGHNESS      = 11
+    GROUND_USE     = 12    // M1: SprGroundUse per cell (what the ground is FOR; SURFACE = its material)
+    GROUND_USE_CONF = 13   // 129..255 = from the image (the majority's share), 128 = map-derived, 0 = unknown
+    POINTS         = 14    // terrain memory inputs (SprTruth memory_layers): the cell's DIRECT points (u8, saturating;
+                           //   0 on an observed cell = filled by the footprint splat only: the memory skips it)
+    SIGMA_Z        = 15    // u8 cm: the direct points' z spread + the model's range sigma projected on z (255 = none)
+    CAMS           = 16    // u8 bit set of the cameras (rig order fl, fr, rl, rr) that gave the direct points
+    ELEV_SIGMA     = 17    // the terrain memory's (SprTerrain): u8 cm, the fused elevation's sigma incl. the mono bias
+                           //   floor (255 = none)
+    AGE            = 18    // u8 0.1 s since the cell was last seen (255 = 25.5 s or more / never)
+}
+
+// M1 (percept-in-loop, design/M1-SURFACE.md, reviewed by chariot 2026-11-20): the ground_use layer's values.
+// Ids are STABLE; 10-15 are reserved for later function classes (DRIVEWAY, PLATFORM, INDOOR_FLOOR, ...); a reader
+// takes an id it does not know as OTHER_GROUND. The producer gives SEPARATE LABELS and NO walkable verdict (the
+// user, 2026-11-20): what is drivable is the WC domain's decision. A cell's id is the plain majority of its ground
+// points' labels; GROUND_USE_CONF says how sure and from where: 129..255 = from the image (255 * the majority's
+// share, at least 129: a kerb line's mixed cell shows as a low value), 128 = map-derived, 0 = unknown.
+enum SprGroundUse {
+    GU_UNKNOWN         = 0     // not seen, or no ground point in the cell
+    GU_SIDEWALK        = 1
+    GU_ROAD            = 2     // driving / shoulder lanes, road markings
+    GU_BIKE_LANE       = 3     // a bike lane (marked; colour unknown or road-coloured)
+    GU_CROSSWALK       = 4
+    GU_TERRAIN         = 5     // grass, soil
+    GU_PARKING         = 6
+    GU_OTHER_GROUND    = 7     // rail track, water, bridge structure, unclassed ground
+    GU_BIKE_LANE_RED   = 8     // a bike lane with a red / brown surface (the user: easy for perception)
+    GU_BIKE_LANE_GREEN = 9     // a bike lane with a green surface
+}
+
+enum SprDtype {
+    DTYPE_NONE = 0
+    U8   = 1
+    I8   = 2
+    I16  = 3
+}
+
+// The `class` layer's values (a uint8 per cell; 0 = unknown).
+enum SprClass {
+    UNKNOWN        = 0
+    FLOOR          = 1     // floor / road
+    KERB           = 2
+    STAIRS_OR_DROP = 3
+    RAMP           = 4
+    WALL           = 5
+    DOOR           = 6
+    GLASS          = 7
+    FURNITURE      = 8
+    PERSON         = 9
+    VEHICLE        = 10
+    MOBILITY       = 11
+    VEGETATION     = 12
+    OTHER_OBSTACLE = 13
+}
+
+
+// A NON-ROAD structure's edge (SPR.md 2.3b, pascal's rule, step 7): a wall, a fence, a hedge, a guard rail as
+// the polyline of its edge facing the seen floor, in base_link. Road edges (kerbs, lane boundaries) are the
+// lanes' (SprLaneSet): a piece within 0.3 m of a lane kerb is not a boundary.
+message SprBoundaryLine {
+    repeated sint32 xy_cm [max_count:32]   // x0, y0, x1, y1, ... base_link cm (<= 16 vertices)
+}
+message SprBoundary {
+    uint32          id                  // frame-local
+    SprClass        cls                 // WALL, OTHER_OBSTACLE (a fence, a guard rail), VEGETATION (a hedge)
+    float           height_m            // its top over the support (to the grid's 2 m)
+    SprBoundaryLine line
+}
+
+// ---- the header: the small, fixed part of a frame (TIPC) -------------------
+
+message SprGridSpec {
+    float  resolution_m          // cell edge [m]
+    uint32 width                 // cells along x (forward)
+    uint32 height                // cells along y (left)
+    float  origin_x_m            // centre of cell (0,0) in base_link
+    float  origin_y_m
+}
+
+// One layer present in the frame, and where its plane sits in the RDS chunk.
+// value = raw * scale + offset in the layer's unit; `unknown` is the raw value
+// that means "not seen".
+message SprLayerDesc {
+    SprLayer layer
+    SprDtype dtype
+    float    scale
+    float    offset
+    sint32   unknown
+    uint32   offset_bytes        // from the start of the chunk
+    uint32   size_bytes          // width * height * sizeof(dtype)
+}
+
+// ---- movers and static objects (SPR.md 2.3, 2.4), in the frame's base_link ----
+
+// One mover: the box centre at its ground contact, in base_link of the ego AT THE
+// FRAME's capture (x fwd, y LEFT, z up from the ego's ground); yaw rad, + left;
+// velocity = the mover's own (not ego-relative), in those axes; variances 0 for truth.
+message SprMover {
+    uint32   id                  // the producer's track id
+    SprClass cls                 // PERSON, VEHICLE, MOBILITY
+    float    x
+    float    y
+    float    z
+    float    yaw
+    float    vx
+    float    vy
+    float    yaw_rate
+    float    half_x              // box half extents, m
+    float    half_y
+    float    half_z
+    float    var_x               // position / heading variances (the 3x3's diagonal)
+    float    var_y
+    float    var_yaw
+}
+
+// A truth source's movers of one capture (carla_ws publishes one per server frame).
+message SprMoverSet {
+    uint64 frame                 // the source's frame (CARLA: = the cameras' frame_id)
+    uint64 stamp_ns              // capture, the cameras' clock (CARLA: sim time)
+    uint64 wall_ns               // the same instant in CLOCK_REALTIME (latency from capture)
+    repeated SprMover movers [max_count:48]
+}
+
+interface senderReceiver SprMoverFeed {
+    data SprMoverSet set
+}
+
+// ---- range observations (SPR.md 2.4b; percept docs/STEREO-RANGE.md, layout agreed percept + chariot, pascal's PASS
+// 2026-11-22): a SEPARATE channel on the SPR interface. Each producer publishes ITS OWN measurements with their
+// source, variance and confidence; NO producer fuses them into the grid or overwrites another source's range. The
+// consumers (the planner's tracker, the semantic world's filters) associate and weight them. Default OFF: no
+// producer sends it unless configured, and a consumer that does not subscribe is unchanged.
+enum SprRangeSource {
+    RANGE_UNSET  = 0     // never a valid observation: an unset field must not read as truth
+    RANGE_GT     = 1     // the truth producer only (SprTruth)
+    RANGE_MONO   = 2     // a monocular network's depth head
+    RANGE_STEREO = 3     // a stereo pair's disparity
+}
+
+enum SprRangeSector {    // where the observation lies relative to the stereo overlap
+    SECTOR_UNSET   = 0
+    SECTOR_INSIDE  = 1
+    SECTOR_EDGE    = 2
+    SECTOR_OUTSIDE = 3   // e.g. MONO outside the stereo overlap
+}
+
+// One measured point, base_link (x fwd, y LEFT, z up from the ego's ground) at the set's capture.
+message SprRangeObs {
+    SprRangeSource source
+    uint32   sensor              // STEREO: pair 0 = front (fl + fr), 1 = rear; MONO: camera 0..3 = fl fr rl rr; GT: 0
+    uint32   object_id           // the SPR object (SprObject.id / SprMover.id of the frame) this point belongs to, set
+                                 //   ONLY by the producer that made that object (GT, MONO); 0 = free-standing (STEREO)
+    uint32   track_hint          // the producer's own id (STEREO: its cluster id), else 0
+    SprClass cls                 // class of the measured pixels (UNKNOWN when the producer has none)
+    float    ox                  // the ray's origin: STEREO the LEFT rectified camera centre, MONO the camera, m
+    float    oy
+    float    oz
+    float    px                  // the measured point (an object: the nearest visible point of its near face), m
+    float    py
+    float    pz
+    float    range_m             // along the ray from the origin; = |p - o| within 1 cm (the checker enforces it)
+    float    var_range           // m^2, along the ray (0 = truth)
+    float    var_bearing         // rad^2, per axis across the ray (0 = truth)
+    uint32   confidence          // 0..255: existence weight, separate from the variance
+    SprRangeSector sector
+    sint32   pair_dt_us          // STEREO: t_right - t_left of the pair (0 in the synchronised SIL); else 0
+    uint32   flags               // bits: 1 gyro-compensated, 2 translation-corrected, 4 at the near limit (the
+                                 //   disparity search clipped / MONO only), 8 rolling shutter at the frame centre only
+    uint32   filled              // which optional fields the producer set (SPR-EXTENSIONS P7): bit 0 cls,
+                                 //   1 object_id, 2 track_hint, 3 var_bearing, 4 sector, 5 pair_dt_us
+}
+
+// One producer's observations of one capture. ONE source per set; one sender instance per producer.
+message SprRangeSet {
+    uint64 frame                 // the PRODUCER's own counter
+    uint64 stamp_ns              // capture, the cameras' clock (CARLA: sim time); STEREO: the LEFT exposure
+    uint64 wall_ns               // the same instant in CLOCK_REALTIME (latency from capture)
+    uint64 spr_seq               // the SprFrameHeader.seq it belongs to; 0 = not tied (consumers pair by stamp_ns)
+    repeated SprRangeObs obs [max_count:128]
+}
+
+interface senderReceiver SprRangeFeed {
+    data SprRangeSet set
+}
+
+enum SprObjectSource {
+    OBJ_GROUND_CONTACT = 0
+    OBJ_TWO_VIEW       = 1
+    OBJ_HULL           = 2
+    OBJ_TRUTH          = 3
+}
+
+// One static object: an oriented box on the ground, base_link.
+message SprObject {
+    uint32          id           // frame-local
+    uint32          track_hint   // the producer's own id when it has one, else 0
+    SprClass        cls
+    uint32          class_conf   // 0..255
+    float           x            // box centre at the ground, m
+    float           y
+    float           yaw
+    float           half_x
+    float           half_y
+    float           height
+    uint32          exist_conf   // 0..255
+    SprObjectSource source
+}
+
+message SprFrameHeader {
+    uint32      version          // SPR.md: 0
+    uint64      seq              // ties this header to its RDS chunk
+    uint64      stamp_ns         // CAPTURE time, CLOCK_REALTIME
+    uint64      pub_ns           // publish time (latency measurement only)
+    SprSource   source
+    SprProfile  profile
+    SprGridSpec grid
+    repeated SprLayerDesc layers [max_count:16]
+    uint32      chunk_bytes      // the RDS chunk's payload size
+    uint32      n_objects        // = objects_count (kept from v0)
+    uint32      n_movers         // = movers_count
+    repeated SprMover  movers  [max_count:32]   // SPR.md 2.4 (step 4)
+    repeated SprObject objects [max_count:32]   // SPR.md 2.3 (step 4)
+    repeated SprBoundary boundaries [max_count:16]   // SPR.md 2.3b (step 7): non-road structures' edges
+    uint64      capture_wall_ns  // the capture in CLOCK_REALTIME when the source knows it, else 0
+}
+
+interface senderReceiver SprFrameFeed {
+    data SprFrameHeader header
+}
+
+// The terrain memory's output (SprTerrain, metis-worlds design/TERRAIN-MEMORY.md v2): the FUSED grid as an SPR frame
+// (the header + its RDS chunk on spr_terrain.fused), wrapped so it never reaches SprFrameFeed's receivers (their
+// pairers key on seq per producer). Grid in base_link at the frame's capture pose; stamp = the input frame's.
+message SprFused {
+    SprFrameHeader frame
+    uint64 in_seq                // the perception frame it fused last
+    uint32 kerb_cells            // cells KERB from the fused elevation
+    uint32 objects               // seen static objects (8-connected patches)
+    float  update_ms
+    float  odometer_m            // distance driven since the memory started
+}
+
+interface senderReceiver SprFusedFeed {
+    data SprFused fused
+}
+
+
+// ---- lanes (SPR.md 2.3c): SprLaneSet / SprLaneFeed live in system.contracts (canonical since 2026-11-14; spr's
+// copy dropped, pascal). SprLaneTruth publishes contracts' SprLaneFeed.
+
+// ---- the consumer's measurement surface (the probe reads it) ---------------
+
+message SprEmpty { }
+
+message SprStatus {
+    uint32 seq   = 1
+    bool   ready = 2
+}
+
+message SprStatsQuery {
+    bool reset                   // zero the counters after reading
+}
+
+message SprStats {
+    uint64 headers               // headers received (TIPC)
+    uint64 chunks                // chunks taken (RDS)
+    uint64 paired                // header + chunk matched by seq
+    uint64 header_gaps           // seq gaps seen on the header feed
+    uint64 chunk_gaps            // seq gaps seen on the chunk stream
+    uint64 unpaired              // a header or chunk that never found its partner
+    uint64 contract_fail         // paired frames that broke the contract
+    uint64 stamp_regress         // stamps not strictly increasing
+    uint32 lat_p50_us            // capture stamp -> pair complete
+    uint32 lat_p99_us
+    uint32 lat_max_us
+    uint32 hdr_p50_us            // header publish -> header received (TIPC)
+    uint32 hdr_max_us
+    uint32 rds_p50_us            // chunk publish -> chunk taken (RDS)
+    uint32 rds_max_us
+    uint32 check_p50_us          // the contract check itself
+    uint32 chunk_bytes           // last frame
+    uint32 n_layers              // last frame
+    uint64 last_seq
+    string last_error [max_size:160]
+}
+
+interface clientServer CtlIf {
+    operation Ping(in p: SprEmpty) returns SprStatus
+}
+
+interface clientServer SprStatsIf {
+    operation GetStats(in q: SprStatsQuery) returns SprStats
+}
+
+// The recorder's and the replayer's progress (the probe waits on it).
+message SprRunQuery { }
+
+message SprRunStatus {
+    uint64 frames                // recorded / replayed so far
+    uint64 total                 // replayer: frames in the recording; recorder: 0
+    uint64 refused               // frames the contract refused (recorder) / unreadable files (replayer)
+    uint64 bytes                 // written / read
+    bool   done                  // replayer: the recording is played out
+    string dir [max_size:160]
+    string last_error [max_size:160]
+}
+
+interface clientServer SprRunIf {
+    operation GetRun(in q: SprRunQuery) returns SprRunStatus
+}
+
+
+// ---- nodes -----------------------------------------------------------------
+// TIPC range 0xd0170000 (the scaffold's 0x800100F0 is every fresh package's
+// default and collides between packages running on one host).
+
+node atomic SprCtrl {
+    tipc type=0xd0170001 instance=0
+    reporting = true
+    tag = "Spr"
+    ports {
+        server ctl provides CtlIf
+    }
+}
+
+// Synthetic frames at `rate_hz`: a flat floor seen to `range_m`, one obstacle
+// circling the ego. Writes the chunk on RDS, then broadcasts the header.
+node atomic SprProducer {
+    tipc type=0xd0170002 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprP"
+    ports {
+        sender header_out provides SprFrameFeed
+    }
+    params {
+        rate_hz   : float  = 15.0
+        profile   : string = "wc"      // wc | road
+        layer_set : string = "min"     // min = observed,class,step ; full = all of §2.2
+        range_m   : float  = 6.0
+        mode      : string = "single"  // single = one chunk per frame on `grid`;
+                                       // per_layer = one chunk per layer on l_* (min set only)
+        enabled   : bool   = true      // false: idle (a replay run uses the same rig)
+        min_members : uint32 = 1       // hold the first frame until this many receivers
+                                       // have joined the header feed (pg), 10 s at most
+    }
+    rds {
+        // one chunk per frame, all layers; sized for the largest case
+        // (road + full = 480,000 B + the chunk header)
+        stream grid { role=writer chunk_size=524288 history=4 }
+        // the per-layer trial (mode = per_layer): a stream per layer of the min set
+        stream l_observed { role=writer chunk_size=65536 history=4 }
+        stream l_class    { role=writer chunk_size=65536 history=4 }
+        stream l_step     { role=writer chunk_size=65536 history=4 }
+    }
+}
+
+// Reads headers (TIPC) and chunks (RDS), pairs them by seq, checks the
+// contract, counts drops and latency; serves the numbers on SprStatsIf.
+node atomic SprConsumer {
+    tipc type=0xd0170003 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprC"
+    ports {
+        receiver header_in requires SprFrameFeed
+        server   stats     provides SprStatsIf
+    }
+    rds {
+        // The producer's stream, named by its writer (artheia 3d2aa21 `from=`).
+        // In a PACKAGE lib the writer is keyed on its NODE name (spr_producer ->
+        // "/Spr_producer/grid"), not on the tester's prototype name, so `from`
+        // names the node; and the reader is not called `grid` too, because two
+        // streams of one name in a package emit grid_spec() twice.
+        stream frames { role=reader from=spr_producer.grid chunk_size=524288 history=4 }
+        stream r_observed { role=reader from=spr_producer.l_observed chunk_size=65536 history=4 }
+        stream r_class    { role=reader from=spr_producer.l_class    chunk_size=65536 history=4 }
+        stream r_step     { role=reader from=spr_producer.l_step     chunk_size=65536 history=4 }
+        stream r_replay   { role=reader from=spr_replayer.replay     chunk_size=524288 history=4 }
+        stream r_truth    { role=reader from=spr_truth.frame         chunk_size=524288 history=4 }
+    }
+}
+
+// The recorder (SPR.md §8): writes the live feed into the recording directory
+//   <out_dir>/meta.yaml, frames/<stamp_ns>.npz (one array per layer + `seq`),
+//   objects.jsonl, movers.jsonl, ego.jsonl (empty until those are carried).
+// Only frames that pass the contract are written; the rest are counted.
+node atomic SprRecorder {
+    tipc type=0xd0170004 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprR"
+    ports {
+        receiver header_in requires SprFrameFeed
+        receiver range_in  requires SprRangeFeed   // SPR.md 2.4b: every range set (GT, MONO, STEREO) -> range.jsonl
+        server   run       provides SprRunIf
+    }
+    params {
+        out_dir    : string = ""      // "" = not recording
+        max_frames : uint32 = 0       // 0 = no limit
+    }
+    rds {
+        stream rec_live   { role=reader from=spr_producer.grid   chunk_size=524288 history=4 }
+        stream rec_replay { role=reader from=spr_replayer.replay chunk_size=524288 history=4 }
+        stream rec_truth  { role=reader from=spr_truth.frame     chunk_size=524288 history=4 }
+    }
+}
+
+// The replayer (SPR.md §3): plays a recording back at its stamps, re-stamped
+// in the replay's clock (stamp' = start + (stamp - first stamp)), source REPLAY.
+// The same header on the same feed; its chunks on its own stream.
+node atomic SprReplayer {
+    tipc type=0xd0170005 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprY"
+    ports {
+        sender header_out provides SprFrameFeed
+        server run        provides SprRunIf
+    }
+    params {
+        in_dir         : string = ""     // "" = idle
+        start_delay_ms : uint32 = 2000   // and then wait for min_members receivers
+        loop           : bool   = false
+        min_members    : uint32 = 1
+    }
+    rds {
+        stream replay { role=writer chunk_size=524288 history=4 }
+    }
+}
+
+// The TRUTH RENDERER (SPR.md §3, the CARLA producer; R1): the road-profile frame
+// from carla_ws's rig on the host RouDi. Per tick it takes the 4 depth cameras
+// (float32 planar metres) and the 4 semantic cameras (CARLA tags) of one
+// frame_id, lifts every pixel into base_link through the rig's poses
+// (rig_* = carla_ws tools/rig_config.py on config/rig.yaml, the one source), and
+// renders: observed (a cell some pixel saw this frame: range and occlusion are
+// the cameras'), class (the tags, by priority), height_band, elevation (the
+// lowest point of the cell's ground pixels), slope and step (from the elevation
+// of the neighbours). Stamp = the cameras' sim time. Movers: none yet (n_movers 0).
+node atomic SprTruth {
+    tipc type=0xd0170006 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprT"
+    ports {
+        sender   header_out provides SprFrameFeed
+        server   run        provides SprRunIf
+        receiver mover_in   requires SprMoverFeed   // the truth source's movers, by frame
+        receiver ego_in     requires EgoStateFeed   // contracts: the ego's pose, for the lanes' kerbs (lanes_file)
+        sender   range_out  provides SprRangeFeed   // SPR.md 2.4b: the GT range observations (range_gt), spr_seq tied
+    }
+    params {
+        enabled     : bool   = false
+        wake        : bool   = true     // woken by the RDS readers (StreamReader::OnData, theia 3dab5f7); false = the
+                                        //   2 ms poll of steps 3-7 (kept for the before/after measure)
+        lanes_file  : string = ""       // "" = no lanes: boundaries are not checked against kerbs; else <town>.lanes:
+                                        //   a boundary piece within 0.3 m of a lane kerb is dropped (the lanes own it)
+        lift        : string = "gather"  // gather: cell -> pixel through per-camera tables (step 4);
+                                         // scatter: pixel -> cell (step 3)
+        rig_prefix    : string = ""      // "" = read the generated /Ego/<s> streams (from=ego.<s>);
+                                         //   else "/<prefix>/<s>" (I1 replay beside a live simulator)
+        movers_expected : bool = false   // a mover source exists (carla_ws): vehicles and persons are
+                                         //   never static objects, also before its first set
+        source      : string = "truth"   // "truth" | "perception": the frame's SprSource (SIM_TRUTH | PERCEPTION) and
+                                         //   its objects' source (OBJ_TRUTH | GROUND_CONTACT). perception = the images
+                                         //   under rig_prefix are a network's (percept: PerceptFront), not the simulator's
+        label_space : string = "carla"   // "carla": the label images hold CARLA tags; "spr": SprClass ids (0 = no claim)
+        ground_use  : bool   = false     // M1: the ground_use + ground_use_conf layers (12, 13) from CARLA tags
+                                         //   (label_space carla); off = the chunk as before, bit for bit
+        ground_use_map : bool = true     // with ground_use + lanes_file: crosswalk polygons, bike / parking lane
+                                         //   strips onto ROAD cells (conf 128); off = tags only (the ablation)
+        body_boxes  : string = ""        // the ego's own body + user, "x0,x1,y0,y1,z0,z1;..." in base_link on the
+                                         //   ground (chair: rig_sitl.json chassis.body_boxes_ground): rays through
+                                         //   them are not used (the cells behind stay unobserved). Label value 255
+                                         //   in the label image = the ego's own actor (the instance mask), never used
+        range_gt    : bool   = false     // SPR.md 2.4b: publish range observations on range_out (per mover / object
+                                         //   the nearest visible point; spr_seq = the frame's seq): RANGE_GT from the
+                                         //   truth's images, RANGE_MONO with source = perception (the network's
+                                         //   images and its frame's objects); off: the frame and its timing unchanged
+        range_stride : uint32 = 2        // range_gt: pixel subsampling of that search (cost ~1/stride^2)
+        hybrid_ground : bool = false     // source = perception only: the truth's rig (/<hybrid_prefix>/dep_*, sem_*) is
+                                         //   rendered too and its GROUND (floor / kerb / drop / ramp) replaces the
+                                         //   perception's; obstacles stay the perception's (truth::merge_hybrid). The
+                                         //   SIL workaround for the mono ground bias, not a product mode
+        hybrid_prefix : string = "Ego"
+        hybrid_width  : uint32 = 640     // the truth rig's images
+        hybrid_height : uint32 = 480
+        hybrid_hfov   : float  = 135.0
+        memory_layers : bool = false     // + layers 14 POINTS, 15 SIGMA_Z, 16 CAMS (the terrain memory's inputs);
+                                         //   off: the chunk is unchanged
+        splat       : float  = -1.0      // SCATTER lift: a ground point also fills its pixel's footprint on the ground
+                                         //   (geometric only); < 0 = by source: on with source = perception, off truth
+        step_min_m  : float  = -1.0      // KERB (class 2) also needs |step| >= this; < 0 = by source: 0.10 with
+                                         //   source = perception (a mono floor residual of 4-7 cm is not a kerb), 0 truth
+        kerb_min_cells : float = -1      // KERB groups (8-connected) smaller go back to FLOOR; < 0: perception 3, truth 1
+        kerb_frames : float  = -1        // KERB only after this many consecutive frames (within 3 cells); < 0: 2 / 1
+        mono_sigma  : float  = 0.25      // RANGE_MONO: var_range = (mono_sigma * range)^2, the network's relative
+                                         //   range error (teacher_p100: AbsRel 0.19-0.33; the referee checks NEES)
+        confidence  : bool   = false     // with rig_prefix: also read /<prefix>/ccf_<cam>, dcf_<cam> (LABEL8, the
+                                         //   perception's class / depth confidence per pixel) -> class_conf and
+                                         //   elevation_conf (off or absent: 255, as the truth)
+        movers      : string = "feed"    // "feed" | "none": none = the mover feed gives the capture's wall time only,
+                                         //   its movers are dropped and vehicles / persons at rest become objects
+        timing_log    : string = ""      // "" = off; else a CSV per frame: the wall time of each stage
+                                         //   (capture, first/last chunk, movers, render, publish)
+        compare_dir   : string = ""      // "" = off; else every compare_every-th frame is ALSO
+        compare_every : uint32 = 0       //   rendered by the other lift, both written as recordings
+                                         //   <compare_dir>/{scatter,gather} (before / after)
+        profile     : string = "road"
+        min_members : uint32 = 1
+        rig_fl      : string = ""       // "x,y,z,yaw,pitch,roll" in base_link (m, deg; y left, yaw + left)
+        rig_fr      : string = ""
+        rig_rl      : string = ""
+        rig_rr      : string = ""
+        rig_hfov    : float  = 137.0
+        rig_width   : uint32 = 640
+        rig_height  : uint32 = 360
+        origin_x    : float  = 0.0      // the vehicle's actor origin in base_link (the rear axle at
+        origin_z    : float  = 0.0      //   ground): rig poses are relative to the actor origin
+        ego_half_x  : float  = 2.5      // the ego's own body around the actor origin, ignored (model3: 4.79 x 2.16 m)
+        ego_half_y  : float  = 1.15
+        ego_offset_x : float = 0.0      // the ego box's centre x from the actor origin: it spans origin_x + ego_offset_x
+                                        //   +- ego_half_x. 0 = today's box, symmetric about the origin. Chair (base_link
+                                        //   = the actor origin): ego_half_x 0.5 + ego_offset_x 0.3 = front 0.80 / rear 0.20
+        stride      : uint32 = 1        // pixel subsampling
+    }
+    rds {
+        stream frame { role=writer chunk_size=524288 history=4 }
+        // carla_ws's rig (bond003): SimEgo is prototyped `ego`
+        stream t_dep_fl { role=reader from=ego.dep_fl chunk_size=1048576 history=4 }
+        stream t_dep_fr { role=reader from=ego.dep_fr chunk_size=1048576 history=4 }
+        stream t_dep_rl { role=reader from=ego.dep_rl chunk_size=1048576 history=4 }
+        stream t_dep_rr { role=reader from=ego.dep_rr chunk_size=1048576 history=4 }
+        stream t_sem_fl { role=reader from=ego.sem_fl chunk_size=524288  history=4 }
+        stream t_sem_fr { role=reader from=ego.sem_fr chunk_size=524288  history=4 }
+        stream t_sem_rl { role=reader from=ego.sem_rl chunk_size=524288  history=4 }
+        stream t_sem_rr { role=reader from=ego.sem_rr chunk_size=524288  history=4 }
+    }
+}
+
+// I1 (carla_ws docs/INTEGRATION.md 4): the truth producer tested alone, on RECORDED
+// rig streams. The rig recorder writes raw RDS chunks (FrameDescriptor + payload)
+// of any camera streams, with their arrival time, plus the SprMoverSet feed:
+//   <out_dir>/<stream>.bin   records {u64 rx_wall_ns, u32 bytes, u32 0} + the chunk
+//   <out_dir>/mover_sets.jsonl  {"rx_wall_ns", "frame", "stamp_ns", "wall_ns", "movers": [[15 numbers]..]}
+// It runs where the streams and the feed live (the simulator's stack).
+node atomic SprRigRecorder {
+    tipc type=0xd0170007 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprG"
+    ports {
+        receiver mover_in requires SprMoverFeed
+        server   run      provides SprRunIf
+    }
+    params {
+        out_dir : string = ""      // "" = idle
+        streams : string = "/Ego/dep_fl,/Ego/dep_fr,/Ego/dep_rl,/Ego/dep_rr,/Ego/sem_fl,/Ego/sem_fr,/Ego/sem_rl,/Ego/sem_rr"
+    }
+}
+
+// ... and the rig replayer plays such a recording back on the SAME stream names
+// (hand-resolved writers), each chunk at its recorded arrival time relative to the
+// first, and the mover sets at theirs with wall_ns moved into the replay's clock.
+// No simulator may publish those streams at the same time.
+// The camera perception's front (percept-in-loop, percept docs/PERCEPT-IN-LOOP.md): the four RGB streams of a
+// capture go to the perception worker (percept teacher/percept_worker.py: the DINOv3 teacher or the METEOR student)
+// over a unix socket, and its answer, a predicted depth + class image per camera, is published as
+// /<out_prefix>/dep_<cam> + /<out_prefix>/sem_<cam> in SprTruth's own input format. SprTruth with
+// rig_prefix = <out_prefix>, source = perception, label_space = spr then renders the perception's SPR frame.
+node atomic SprPerceptFront {
+    tipc type=0xd017000a instance=0
+    requires_timers
+    requires_rds
+    tag = "SprF"
+    ports {
+        server run provides SprRunIf
+    }
+    params {
+        socket     : string = ""         // "" = idle; else the worker's unix socket
+        in_prefix  : string = "Ego"      // RGB in: /<in_prefix>/rgb_{fl,fr,rl,rr} (BGR8)
+        out_prefix : string = "Percept"
+        trigger    : string = "dep_fl"   // a stream of in_prefix whose frames select the captures to process (the
+                                         //   truth rig's label frames: every perception frame then has its referee
+                                         //   frame); "" = the RGB frames themselves, period_ms apart (no truth rig)
+        period_ms  : uint32 = 200        // trigger = "": the least sim time between two processed captures
+        wait_ms    : uint32 = 150        // a capture whose four RGB images are not in by then is dropped
+        timing_log : string = ""         // "" = off; else a CSV per frame (wall ns): trigger, send, answer, published
+    }
+}
+
+// The SIL STEREO range producer (SPR.md 2.4b; percept docs/STEREO-RANGE.md, pascal's PASS + the oracle accepted
+// 2026-11-22). Per rectified, synchronised pair /<in_prefix>/<left> + /<in_prefix>/<right> (BGR8, the same frame_id;
+// chariot's SimTick rig_stereo 'front'): spr_stereo's two-pass SGBM -> obstacle points -> clusters -> ONE
+// SprRangeObs per cluster (its supported nearest point, var_range = the matching sigma + 2 cm sampling), one
+// SprRangeSet per pair on range_out: source RANGE_STEREO, object_id 0, track_hint = the cluster, spr_seq 0 (not tied
+// to an SPR frame: consumers pair by stamp_ns = the LEFT exposure). No fusion here: the consumer's tracker fuses.
+// Idle unless enabled. Links OpenCV (carla_ws setup/00-apt.sh).
+node atomic SprStereo {
+    tipc type=0xd017000b instance=0
+    requires_timers
+    requires_rds
+    tag = "SprS"
+    ports {
+        sender range_out provides SprRangeFeed
+        server run       provides SprRunIf
+    }
+    params {
+        enabled    : bool   = false
+        in_prefix  : string = "Ego"
+        left       : string = "rgb_sl"      // the pair's LEFT stream (its frame_id and stamp are the set's)
+        right      : string = "rgb_sr"
+        left_pose  : string = "0.36,0.28,0.75,0,-15"   // the LEFT camera in base_link: "x,y,z,yaw_deg,pitch_deg"
+                                            //   (chariot_ws config/stereo_pair.json + rig_sitl.json; y left, + up)
+        baseline   : float  = 0.56          // m, the right camera B along the left's -L axis
+        hfov       : float  = 80.0          // deg, of the rectified pair (f = width / 2 / tan(hfov / 2))
+        sensor     : uint32 = 0             // pair 0 = front, 1 = rear
+        period_ms  : uint32 = 0             // 0 = every pair; else the least sim time between two processed pairs
+        wait_ms    : uint32 = 100           // a left image whose right one is not in by then is dropped
+        max_range  : float  = 10.0          // m: clusters whose nearest point is farther are not reported
+        min_pts    : uint32 = 15            // points a cluster needs
+        body_boxes : string = ""            // the chair's own body + user, "x0,x1,y0,y1,z0,z1;..." in base_link on the
+                                            //   ground (SprTruth's format; rig_sitl.json chassis.body_boxes_ground): a
+                                            //   point behind one (seen through the legs) is not used; "" = off
+        timing_log : string = ""            // "" = off; else a CSV per pair (wall ns): left in, right in, match, published
+    }
+}
+
+node atomic SprRigReplayer {
+    tipc type=0xd0170008 instance=0
+    requires_timers
+    requires_rds
+    tag = "SprH"
+    ports {
+        sender mover_out provides SprMoverFeed
+        sender ego_out   provides EgoStateFeed   // contracts: from the recording's ego_pose.csv, if any
+        server run       provides SprRunIf
+    }
+    params {
+        in_dir         : string = ""     // "" = idle
+        ego_origin_x   : float  = 1.386  // ego_pose.csv's actor origin ahead of the rear axle (carla_ws rear_axle_x)
+        start_delay_ms : uint32 = 2000
+        min_members    : uint32 = 1      // receivers of the mover feed to wait for (10 s at most)
+        stream_prefix  : string = ""     // "" = the recorded names; else the first segment replaced
+                                         //   ("/Ego/dep_fl" -> "/<prefix>/dep_fl")
+    }
+}
+
+// The LANE TRUTH (SPR.md 2.3c, step 6): the lanes around the ego from the town's .xodr, precomputed offline
+// through LibCarla's own parser (tools/lanes/), tracked per frame (no CARLA in the node). One SprLaneSet per
+// SPR frame (the frame's seq / stamp: paired as the chunk is), cropped at the ego's pose of that frame
+// (EgoState by sim_ns = the frame's stamp_ns). The stand-in for camera lane perception.
+node atomic SprLaneTruth {
+    tipc type=0xd0170009 instance=0
+    tag = "SprL"
+    ports {
+        sender   lane_out  provides SprLaneFeed
+        server   run       provides SprRunIf
+        receiver ego_in    requires EgoStateFeed    // contracts: x, y, heading ENU at the rear axle; sim_ns
+        receiver frame_in  requires SprFrameFeed    // the SPR frames: one lane set each
+    }
+    params {
+        enabled    : bool   = false
+        lanes_file : string = ""        // <town>.lanes (tools/lanes/spr_lanes_precompute)
+        ahead      : float  = 60.0      // the window, m
+        behind     : float  = 20.0
+        side       : float  = 30.0
+        match_ms   : uint32 = 40        // an EgoState within this of the frame's stamp, else the frame is skipped
+        kinematic_hz : float = 10.0     // KINEMATIC mode (pascal, 2026-11-14): lanes are MAP truth, so with no SPR
+                                        //   frame for 0.5 s (a kinematic sim: no cameras) the set is published from
+                                        //   EgoState alone at this rate (seq 0, stamp = sim_ns); 0 = frames only
+    }
+}
+
+// The TERRAIN MEMORY (metis-worlds design/TERRAIN-MEMORY.md v2; impl/spr_terrain.hh, the numpy reference's port,
+// cell-for-cell parity: percept tools/terrain_parity.py): fuses the perception's SPR frames over time on the
+// odometry frame and publishes the fused grid (observed, class, class_conf, height_band, elevation, elevation_conf,
+// step, ELEV_SIGMA, AGE) per input frame on SprFusedFeed + its own RDS stream. Odometry = EgoState (x, y, heading
+// ENU; matched on sim_ns to the frame's stamp: one clock in the SIL), linearly interpolated. The chair only: the car
+// does not start it (its frames unchanged).
+node atomic SprTerrain {
+    tipc type=0xd017000c instance=0
+    requires_timers
+    requires_rds
+    tag = "SprM"
+    ports {
+        receiver header_in requires SprFrameFeed   // the perception's frames (any producer below)
+        receiver ego_in    requires EgoStateFeed   // contracts: the odometry
+        sender   fused_out provides SprFusedFeed
+        server   run       provides SprRunIf
+    }
+    params {
+        source_mode : string = "auto"   // auto (SIM_TRUTH frames = truth, else mono) | mono | truth
+        match_ms    : uint32 = 60       // the EgoStates bracketing the stamp within this, else the frame is skipped
+        base_dx     : float  = 0.0      // base_link's origin ahead of EgoState's point (m)
+        pix_deg     : float  = 1.0417   // the network's pixel angle (100 deg over 96 px: teacher stride 4; 48 px: 2.083)
+        // the rig (the reference's Rig(): x, y, z, yaw, pitch in base_link; bit i of SPR `cams` = camera i)
+        rig         : string = "0.36,0.28,0.75,25,-15;0.36,-0.28,0.75,-25,-15;0.05,0.24,0.95,140,-15;0.05,-0.24,0.95,-140,-15"
+    }
+    rds {
+        stream tm_truth  { role=reader from=spr_truth.frame     chunk_size=524288 history=4 }
+        stream tm_replay { role=reader from=spr_replayer.replay chunk_size=524288 history=4 }
+        stream tm_meteor { role=reader from=spr_meteor.grid     chunk_size=262144 history=4 }
+        stream fused     { role=writer chunk_size=524288 history=4 }
+    }
+}
