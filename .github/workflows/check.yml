@@ -14,7 +14,7 @@ jobs:
         run: for d in golden/*/; do python tools/check.py "$d"; done
       - name: generated codegen is current (artheia at the Theia lock's submodule commit)
         run: |
-          pip install "artheia @ git+https://github.com/perotheia/artheia.git@d210760983964d32170952e872aa094625d49aa0"
+          pip install "artheia @ git+https://github.com/perotheia/artheia.git@7f78e984e3ba992859881c8c5a2f54a51324d818"
           # Regenerate in a clean export with the generated trees removed, then compare the
           # WHOLE trees: new, obsolete and changed files all fail (git diff alone misses
           # untracked outputs). The generator writes workspace-relative labels, so it runs in

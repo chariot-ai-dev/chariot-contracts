@@ -5,6 +5,5 @@ cc_test(
     name = "wire_test",
     srcs = ["wire_test.cc"],
     copts = ["-std=c++17", "-Wall", "-Wextra"],
-    linkopts = ["-l:libprotobuf-nanopb.a"],   # the host nanopb runtime, as @pero_theia//platform/runtime
     deps = ["//proto/system/contracts:contracts_proto"],
 )

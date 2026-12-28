@@ -31,3 +31,10 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 - Move the chair's cross-repository interfaces in as their components migrate: Mav*, Cam*, the WC types, SPR headers. Unify the twist/drive command types (E3).
 - Fill `docs/` (frames, clocks, units: today in the package.art header), `model/` (the perception model contract: `network_view.json` 384x288 hfov 100) and `recording/` (the recording schema).
 - `clients/` and `golden/` belong to the car/road stack. Re-home them to chariot-workbench if no chair consumer appears.
+
+## 2026-12-28: Theia main ea17965 (hermetic nanopb)
+- Theia main now generates nanopb codecs hermetically: protoc comes from `@protobuf`, and the generator and runtime from one pinned nanopb release (`nanopb_codec` in `platform/runtime/nanopb.bzl`).
+- The codegen was regenerated with artheia `7f78e98` (Theia ea17965's submodule). It changes only `proto/system/contracts/BUILD.bazel`, which now uses `nanopb_codec` instead of a host `nanopb_generator` genrule.
+- Removed the host-nanopb parts: `wire_test` no longer links `libprotobuf-nanopb.a`, and `.bazelrc` no longer adds `-I/usr/include/nanopb`.
+- Through the chariot master with a clean environment (`env -i`, default PATH, no `env.sh`), `@chariot_contracts//test:wire_test` PASSED. The compile's dependency file names `external/pero_theia++http_archive+nanopb/pb.h`, not the host header.
+- This replaces the "Prerequisite until the Theia nanopb fix" line above. The run record is linked from the chariot master's lock bump.
