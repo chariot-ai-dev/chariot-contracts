@@ -1,6 +1,7 @@
 // contracts — aggregator: `artheia parse system/system.art` validates the package.
-// The package has no nodes and no composition: there is no rig here.
+// The packages have no nodes and no composition: there is no rig here.
 
 package system
 
 import system.contracts.*
+import system.spr.*

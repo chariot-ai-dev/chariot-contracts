@@ -7,3 +7,11 @@ cc_test(
     copts = ["-std=c++17", "-Wall", "-Wextra"],
     deps = ["//proto/system/contracts:contracts_proto"],
 )
+
+# The SPR schema (system.spr) at its limits.
+cc_test(
+    name = "spr_wire_test",
+    srcs = ["spr_wire_test.cc"],
+    copts = ["-std=c++17", "-Wall", "-Wextra"],
+    deps = ["//proto/system/spr:spr_proto"],
+)

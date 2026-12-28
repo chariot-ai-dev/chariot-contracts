@@ -38,3 +38,15 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 - Removed the host-nanopb parts: `wire_test` no longer links `libprotobuf-nanopb.a`, and `.bazelrc` no longer adds `-I/usr/include/nanopb`.
 - Through the chariot master with a clean environment (`env -i`, default PATH, no `env.sh`), `@chariot_contracts//test:wire_test` PASSED. The compile's dependency file names `external/pero_theia++http_archive+nanopb/pb.h`, not the host header.
 - This replaces the "Prerequisite until the Theia nanopb fix" line above. The run record is linked from the chariot master's lock bump.
+
+## 2026-12-28: the SPR schema from spr@5dd0c62
+
+| Field | Content |
+|---|---|
+| Source | perotheia-packages/spr, branch `main`, `5dd0c623b344a5aa6eb852258687f4e20025b27f` (2026-11-23). `main` contains every branch except `perception-ext` (3 commits adding SprObject probabilities and covariance, P10), which is not taken; that is an owner decision. |
+| What moved | `system/spr/package.art` with its history: `git filter-repo --path system/spr/package.art` on a fresh clone (31 commits), merged with `--allow-unrelated-histories`. filter-repo rewrites SHAs; its commit map is kept in the chariot root's dev scratch until review. |
+| Cut | The nodes (from `// ---- nodes` to the end) and `import system.contracts.*`, which only the SprLaneTruth node needed. The nodes move with their code: SprConsumer, SprTerrain (and later SprStereo) to chariot-spatial; truth, recording and replay nodes to chariot-workbench; SprPerceptFront to chariot-perception. |
+| Compatibility | Package name `system.spr`, message names, field numbers and options unchanged. The generated `spr.proto` (sha256 `f1e41b82…`) and `spr.options` (`d09311b1…`) are **byte-identical** to the ones artheia 7f78e98 generates from spr@5dd0c62's full package. `spr_codecs.hh` is smaller, because codecs for the nodes' inbound types are generated with the nodes. |
+| Generated | `src/spr/lib/`, `src/spr/impl/` and `proto/system/spr/` (artheia 7f78e98, `gen-fc-lib system/spr/package.art --out src/spr --proto-out proto --ns ara::spr`), tracked and diffed by CI like the contracts package. |
+| Secrets | Full-history scan of the filtered history: no keys, tokens, key files or addresses. |
+| Tests | `test/spr_wire_test.cc`: the frame header with every repeated field at its cap (16 layers, 32 movers, 32 objects, 16 boundaries), an over-full count refused, the range set at 128 observations, and the enum values that fix the wire. |
