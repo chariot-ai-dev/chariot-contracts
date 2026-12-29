@@ -15,3 +15,11 @@ cc_test(
     copts = ["-std=c++17", "-Wall", "-Wextra"],
     deps = ["//proto/system/spr:spr_proto"],
 )
+
+# The MAVLink connector's schema (system.mavlink) against golden bytes of the prototype's.
+cc_test(
+    name = "mavlink_wire_test",
+    srcs = ["mavlink_wire_test.cc", "mavlink_golden.hh"],
+    copts = ["-std=c++17", "-Wall", "-Wextra"],
+    deps = ["//proto/system/mavlink:mavlink_proto"],
+)
