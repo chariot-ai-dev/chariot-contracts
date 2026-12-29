@@ -11,6 +11,10 @@
 //   map        ENU: x east, y north, z up; heading/yaw CCW from +x. CARLA's
 //              left-handed frame is converted ONCE, in C1 (carla_ws SimTick/SimEgo).
 //   base_link  the REAR-AXLE centre at ground; x forward, y left, z up.
+//              Heights in this package count from the GROUND. The geometry master (chariot-device,
+//              geometry/chair-geometry.yaml) names the two points apart: its base_link is the axle
+//              centre at axle height, 0.159 m above the ground, its base_footprint the point on the
+//              ground. The base_link here is the master's base_footprint. x and y are the same.
 //   movers     yaw relative to the ego (spr's SprMover; see system.spr).
 //   No exceptions: every pose, heading and steer in this package is ENU (+ left).
 //
