@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-THEIA_ROOT = Path(os.environ.get("THEIA_ROOT", "/home/axadmin/repo/theia"))
+THEIA_ROOT = Path(os.environ.get("THEIA_ROOT", Path.home() / "repo/theia"))
 
 VERBS = {"PACE", "LANE", "TURN", "STOP", "GO", "PASS", "FOLLOW", "RESUME", "AROUND"}
 
