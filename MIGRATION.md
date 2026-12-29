@@ -121,7 +121,7 @@ The messages, enums and interfaces of the MAVLink connector. Its nodes and libra
 | Compatibility | Package name `system.mavlink`, message names, field numbers, enum values and options unchanged. `mavlink.proto` (sha256 `3075b185…`) and `mavlink.options` (`86f4e8f0…`) are **byte-identical** to the ones generated from the undivided package at 7a03231. That holds for artheia `d210760` (the prototype's), `7f78e98` (this CI's) and `3c8e4a3` (the Theia pin's). |
 | Generated | `src/mavlink/lib/`, `src/mavlink/impl/` and `proto/system/mavlink/` (`gen-fc-lib system/mavlink/package.art --out src/mavlink --proto-out proto --ns ara::mavlink`), tracked and diffed by CI like the other packages. |
 | Tests | `test/mavlink_wire_test.cc`: golden bytes for the 7 messages, encoded by `protoc` from the prototype's schema with every field set, strings and repeated fields full. nanopb must write exactly these bytes and read them back; every enum value and the number of values are fixed at compile time; a repeated field over its cap is refused. |
-| Licence | No licence file in the source; the org licence is an open owner decision. `license_review: pending` in the master lock. |
+| Licence | Project-owned; no licence file in the source. Apache-2.0 here ([LICENSE](LICENSE), owner decision 2026-12-29). No third-party source moved. |
 | Secrets and privacy | Every blob, path, commit message and identity added by this import: no keys, tokens, passwords, network addresses, host names, home or data paths, or binaries. Each pattern was first shown to find a planted example that a later commit deletes. The commits keep the prototype's author identity, as in the earlier imports. |
 | Archive pointer | perotheia-packages/chariot_ws stays as is until migration acceptance. |
 

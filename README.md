@@ -91,5 +91,6 @@ stamp_ns = its sim_ns, stop points paired, nearest first; RouteCmd waypoints pai
 
 ## Licence
 
-Apache-2.0 ([LICENSE](LICENSE)). The generated code in `src/lib`, `src/spr/lib` and `proto/` comes from
+Apache-2.0 ([LICENSE](LICENSE)). The generated code in `src/lib`, `src/spr/lib`, `src/mavlink/lib` and `proto/` comes from
 [artheia](https://github.com/perotheia/artheia) and shares template text with [Theia](https://github.com/perotheia/theia), both Apache-2.0.
+No MAVLink definition, header or generated MAVLink codec is in this repository: `system.mavlink` is our own schema.
