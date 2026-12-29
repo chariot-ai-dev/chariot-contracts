@@ -88,3 +88,8 @@ answers name what they answer (AckermannCmd and ControlDiagnostics -> a recorded
 stamp_ns = its sim_ns, stop points paired, nearest first; RouteCmd waypoints paired, turns known). Goldens live in
 `golden/` (see its README); CI (`.github/workflows/check.yml`) runs the checker's tests and every golden.
 
+
+## Licence
+
+Apache-2.0 ([LICENSE](LICENSE)). The generated code in `src/lib`, `src/spr/lib` and `proto/` comes from
+[artheia](https://github.com/perotheia/artheia) and shares template text with [Theia](https://github.com/perotheia/theia), both Apache-2.0.

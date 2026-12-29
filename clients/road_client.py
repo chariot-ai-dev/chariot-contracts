@@ -30,7 +30,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONTRACTS = HERE.parent
-THEIA_ROOT = Path(os.environ.get("THEIA_ROOT", "/home/axadmin/repo/theia"))
+THEIA_ROOT = Path(os.environ.get("THEIA_ROOT", Path.home() / "repo/theia"))
 IFACE = "RoadDomainIf"
 REPLY_TYPE = "system_contracts_RoadReply"
 
