@@ -48,8 +48,10 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 | Cut | The nodes (from `// ---- nodes` to the end) and `import system.contracts.*`, which only the SprLaneTruth node needed. The nodes move with their code: SprConsumer, SprTerrain (and later SprStereo) to chariot-spatial; truth, recording and replay nodes to chariot-workbench; SprPerceptFront to chariot-perception. |
 | Compatibility | Package name `system.spr`, message names, field numbers and options unchanged. The generated `spr.proto` (sha256 `f1e41b82…`) and `spr.options` (`d09311b1…`) are **byte-identical** to the ones artheia 7f78e98 generates from spr@5dd0c62's full package. `spr_codecs.hh` is smaller, because codecs for the nodes' inbound types are generated with the nodes. |
 | Generated | `src/spr/lib/`, `src/spr/impl/` and `proto/system/spr/` (artheia 7f78e98, `gen-fc-lib system/spr/package.art --out src/spr --proto-out proto --ns ara::spr`), tracked and diffed by CI like the contracts package. |
+| Licence | No licence file in the source (spr@5dd0c62); the org licence is an open owner decision. `license_review: pending` in the master lock. Same as chariot-spatial MIGRATION.md, Licence row. |
 | Secrets | Full-history scan of the filtered history: no keys, tokens, key files or addresses. |
 | Tests | `test/spr_wire_test.cc`: the frame header with every repeated field at its cap (16 layers, 32 movers, 32 objects, 16 boundaries), an over-full count refused, the range set at 128 observations, and the enum values that fix the wire. |
+| Archive pointer | perotheia-packages/spr (`https://github.com/perotheia-packages/spr.git`) stays as is until migration acceptance. Same as chariot-spatial MIGRATION.md, Archive pointer row. |
 
 ## 2026-12-29: P10 from spr perception-ext 39436fe (owner: merge the extension branch)
 
@@ -57,3 +59,50 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 - The branch was rebased on 5dd0c62, the imported commit, without conflicts. Its `package.art` part is commit 78eeec1, with the original author kept. Its test part went to chariot-spatial.
 - The header's static nanopb max is now 14,197 B, up from 8,341 B. The limit is 65,000. `spr_wire_test` passes at every cap.
 - The fields are for the 3D-objects work on subject s-03e95497: multi-view mask hulls on the sides and stereo fusion at front and back.
+
+| Field | Content |
+|---|---|
+| Source | perotheia-packages/spr, branch `perception-ext`, `39436fef68c5b8039607dd363cde55bd8c0fa1f0`: three commits on `0d7cbdfa35b854b0c3f0887c3ecb742e6e4b7ad5` (`b6f397101b80483a65799a5202cf55b80cd0351d`, `1740c2afce911189b411cd57077fee29975d0a23`, `39436fef68c5b8039607dd363cde55bd8c0fa1f0`). Paths: `system/spr/package.art`, `src/impl/spr_compat_test.cc`, `docs/SPR-EXTENSIONS.md`. Replaces "not taken" in the SPR section's Source row. |
+| Destination | `system/spr/package.art` here (78eeec1). The test and the docs are in chariot-spatial (commit map below). |
+| Split method | Rebased on 5dd0c62 without conflicts, then each part applied to the repository that owns its path. No squash. 39436fe is split one-to-two: its `package.art` hunk is 78eeec1 here, its test hunk is chariot-spatial 01ca8b1. Author and author date kept. The intermediate rebased SHAs are not kept; the map uses the original branch SHAs. |
+| Generated | `proto/system/spr/spr.proto` (SprObject fields 13-27) and `spr.options` (`class_probs max_count:16`) regenerated in 78eeec1 with artheia 7f78e98; `src/spr/lib/` unchanged. The source tracks no generated proto. |
+| Removed | Nothing beyond the SPR section's cut. The P10 hunk touches only `SprObject`. |
+| Licence | No licence file in the source (`39436fe`, `5dd0c62`); the org licence is an open owner decision. `license_review: pending` in the master lock. |
+| Secrets | The three source commits (messages and diffs), the full content of every file they touch at those commits, and the diffs of the four destination commits (78eeec1; chariot-spatial 46ac402, 8239bed, 01ca8b1): **none** (scan below). |
+| Compatibility | Master [`08d7b8c`](https://github.com/chariot-ai-dev/chariot/commit/08d7b8c7f19bef788ed95256652229b190cedd3a) pins this repository at `ca8e8bd` and chariot-spatial at `23213e0`; the pins are the same at `3c4e107` and `74aa5b3`. Current run record: [chariot-testing 8971afb runs/2026-12-29-chariot-3c4e107-cold-g0.md](https://github.com/chariot-ai-dev/chariot-testing/blob/8971afb7e3659933039ecf70353461a0d8cb3f6a/runs/2026-12-29-chariot-3c4e107-cold-g0.md): cold G0 PASS at master 3c4e107, `@chariot_contracts//test:all` 2/2 (spr_wire_test, wire_test), `@chariot_spatial//test:all` 5/5 (spr_compat_test carries T8/T9). Earlier: the master lock bump [`74aa5b3`](https://github.com/chariot-ai-dev/chariot/commit/74aa5b3520131a95d23994a83da5666614373189), 7/7 uncached. |
+| Archive pointer | perotheia-packages/spr (`https://github.com/perotheia-packages/spr.git`), branch `perception-ext` at `39436fe`, kept read-only until migration acceptance. This is policy only: the GitHub archive flag is not set. |
+
+Commit map, both destinations:
+
+| spr `perception-ext` | chariot-contracts | chariot-spatial | Relation | Content check |
+|---|---|---|---|---|
+| `b6f397101b80483a65799a5202cf55b80cd0351d` (§6 worked example) | none | `46ac402481501fac2c3febeea416a2802c1b8db7` | one-to-one | patch-id `3e095d7c…` and `docs/SPR-EXTENSIONS.md` blob `f686a3fa…` on both sides |
+| `1740c2afce911189b411cd57077fee29975d0a23` (§6 P10 revision) | none | `8239bed71f8241189395c0a57e65a53ff0d8f149` | one-to-one | patch-id `5d0c50f4…` and blob `efa7c7e2…` on both sides |
+| `39436fef68c5b8039607dd363cde55bd8c0fa1f0` (P10 schema, T8/T9) | `78eeec18b15e40995308bfeb8d126c87b804dc56` (`system/spr/package.art`) | `01ca8b19511897c5be2a6145b77b3d78c4a05fd6` (`src/impl/spr_compat_test.cc` → `test/spr_compat_test.cc`) | one-to-two split | `package.art` patch-id `4a8bc89b…` on both sides. Test: the 52 non-blank added lines hash to sha256 `ab00881e…` on both sides; the context differs only by the restructure's include paths (`impl/` → `spr/`) |
+| none | `ca8e8bd117322c8ade4c3a0632878dd786086aea` | `23213e0aa6d5f16c124d1effe46c38fb7fde2a19` | record only | `MIGRATION.md` |
+
+Codegen check: the rebase rebuilt in a scratch clone and regenerated gives `spr.proto` sha256 `74cafbb9…` and `spr.options` `7a89d01c…`, byte-identical to `ca8e8bd`'s. The same method on 5dd0c62 reproduces `f1e41b82…`/`d09311b1…` above.
+
+Method (pascal, 2026-12-29; `$SPR` a clone of perotheia-packages/spr, `$C` this repository, `$S` chariot-spatial):
+
+```sh
+# messages, author and author date
+git -C $SPR log --format='%H %an %ad %s' --date=iso-strict 0d7cbdf..origin/perception-ext
+git -C $C   log --format='%H %an %ad %s' --date=iso-strict 7d55e6b..ca8e8bd
+git -C $S   log --format='%H %an %ad %s' --date=iso-strict 1be624b..23213e0
+# per-file patch-id and blob hash
+pid() { git -C $1 show $2 -- $3 | git patch-id --stable; }
+pid $SPR b6f3971 docs/SPR-EXTENSIONS.md;  pid $S 46ac402 docs/SPR-EXTENSIONS.md   # 3e095d7c…
+pid $SPR 1740c2a docs/SPR-EXTENSIONS.md;  pid $S 8239bed docs/SPR-EXTENSIONS.md   # 5d0c50f4…
+pid $SPR 39436fe system/spr/package.art;  pid $C 78eeec1 system/spr/package.art   # 4a8bc89b…
+git -C $SPR rev-parse 1740c2a:docs/SPR-EXTENSIONS.md; git -C $S rev-parse 8239bed:docs/SPR-EXTENSIONS.md   # efa7c7e2…
+git -C $SPR show 39436fe -- src/impl/spr_compat_test.cc | grep '^+[^+]' | sha256sum   # ab00881e…
+git -C $S   show 01ca8b1 -- test/spr_compat_test.cc     | grep '^+[^+]' | sha256sum   # ab00881e…
+# codegen: in a scratch clone, on a detached origin/perception-ext
+git rebase --onto 5dd0c62 0d7cbdf
+#   export HEAD; replace system/contracts (a symlink to a sibling checkout) with this repository's 43494de:system/contracts
+artheia gen-fc-lib system/spr/package.art --out $G/src --proto-out $G/proto --ns ara::spr   # artheia 7f78e98
+sha256sum $G/proto/system/spr/spr.proto $G/proto/system/spr/spr.options
+```
+
+Secret scan: `git -C $SPR show b6f3971 1740c2a 39436fe`, `git show <commit>:<file>` for every file those commits touch, `git -C $C show 78eeec1` and `git -C $S show 46ac402 8239bed 01ca8b1`, each searched with `grep -cE` for PEM private keys; GitHub, Hugging Face, AWS, Slack, OpenAI-style and Google API keys; password, secret, token and API-key assignments; signed-URL parameters (`X-Amz-Signature`, `X-Amz-Credential`, `sig=`, `token=`, `Signature=`); private IPv4 ranges (10/8, 172.16/12, 192.168/16); home-directory paths; `claude.ai`; `.pem`, `.key`, `.p12` names. Result: 0 hits. Also 0 IPv4 addresses of any range and 0 URLs. A planted positive control hit 5/5. gitleaks and trufflehog are not installed on pascal.
