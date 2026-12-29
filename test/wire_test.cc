@@ -53,8 +53,9 @@ int main() {
     {   // AckermannCmd
         system_contracts_AckermannCmd a = system_contracts_AckermannCmd_init_zero, b;
         a.run = 1; a.tick = 41; a.frame = 77; a.steer = -0.1f; a.accel = -2.f; a.path = 2;
+        a.yaw_rate = 0.5f; a.ts_ms = 1234567890123;
         CHECK(roundtrip(system_contracts_AckermannCmd_fields, a, b, system_contracts_AckermannCmd_size));
-        CHECK(b.tick == 41 && b.frame == 77 && b.path == 2 && b.steer == -0.1f);
+        CHECK(b.tick == 41 && b.frame == 77 && b.path == 2 && b.steer == -0.1f && b.ts_ms == 1234567890123);
     }
     {   // PlanStatus with a full-length reason and signed fields
         system_contracts_PlanStatus a = system_contracts_PlanStatus_init_zero, b;

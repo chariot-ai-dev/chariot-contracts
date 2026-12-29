@@ -126,5 +126,21 @@ The messages, enums and interfaces of the MAVLink connector. Its nodes and libra
 | Archive pointer | perotheia-packages/chariot_ws stays as is until migration acceptance. |
 
 Open, carried over unchanged:
-- `MavRefuse` ends at 10, but the connector also uses 11 (stale data), so a reader sees a value the schema does not name.
 - `MavRequest` and `MavRequestCast` have the same fields on purpose: Theia keeps one handler per message type and node, and a type used for both a call and a feed would never answer the call.
+
+## 2026-12-29: additions for the connector's behaviour
+
+Only new fields and values, each after the last one of its message or enum. No name, number or type that existed has changed, so the import's compatibility row still holds for the part taken from the prototype.
+
+| Where | Added | Meaning |
+|---|---|---|
+| `MavRefuse` | 11 `STALE_DATA`, 12 `CONFIG`, 13 `STOPPING`, 14 `TOO_SOON` | 11 was in use without a name; 12: the connector's parameters cannot be used; 13: a stop is not confirmed yet; 14: within 2 s of a refused mode |
+| `MavEventKind` | 22 `WITHDRAWN`, 23 `CONDITION_LOST`, 24 `CMD_REFUSED`, 25 `RELEASE_NEEDED` | an accepted request that never left; the EKF's position lost or a failsafe while driving; a command not taken; the controller's parking brake waits for a person |
+| `MavCmdRefuse` | new enum, 0 to 8 | why a command was not taken |
+| `MavState` | 35 `samples`, 36 to 43 `*_age_ms`, 44 `parking_brake` with the new enum `MavBrake` | which reports have come on this connection, and how old each is; the brake as the status texts tell |
+| `MavHealth` | 19 `tx_withdrawn`, 20 `cmds_refused`, 21 `last_cmd_refuse`, 22 `config_error`, 23 `stops`, 24 `stop_tries`, 25 `stop_age_ms` | the counters and texts for the above; which stops nobody has confirmed yet |
+| `AckermannCmd` | 13 `ts_ms` | when the command was made, CLOCK_MONOTONIC of the computer, ms. 0 = not dated: chariot-vehicle refuses it, other consumers do not look at it |
+
+Comments that no longer matched the connector are corrected: a command gap is a stop (rule 1), `CMD_STALE` and `ZEROING` no longer occur, an OK to a request means accepted, not sent.
+
+Compatibility, checked in both directions with `protoc`: for the 7 `system.mavlink` messages the old and the new schema give the same bytes for the old fields; an old reader keeps every field it knows and skips the new ones; a new reader of old bytes finds 0 in the new fields. Of the 74 messages and enums of the three packages none lost or changed a field. `test/mavlink_golden.hh` (the prototype's bytes) is unchanged; `test/mavlink_golden_2.hh` holds messages with the new fields.

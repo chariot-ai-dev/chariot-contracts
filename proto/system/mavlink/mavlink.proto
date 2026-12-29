@@ -20,6 +20,24 @@ enum MavDriveState {
     MavDriveState_MAV_DRIVE_ESTOP = 5;
 }
 
+enum MavBrake {
+    MavBrake_MAV_BRAKE_UNKNOWN = 0;
+    MavBrake_MAV_BRAKE_SET = 1;
+    MavBrake_MAV_BRAKE_RELEASED = 2;
+}
+
+enum MavCmdRefuse {
+    MavCmdRefuse_MAV_CMD_OK = 0;
+    MavCmdRefuse_MAV_CMD_UNDATED = 1;
+    MavCmdRefuse_MAV_CMD_EXPIRED = 2;
+    MavCmdRefuse_MAV_CMD_FUTURE = 3;
+    MavCmdRefuse_MAV_CMD_ORDER = 4;
+    MavCmdRefuse_MAV_CMD_INVALID = 5;
+    MavCmdRefuse_MAV_CMD_UNSUPPORTED = 6;
+    MavCmdRefuse_MAV_CMD_OTHER_FEED = 7;
+    MavCmdRefuse_MAV_CMD_DISABLED = 8;
+}
+
 enum MavEventKind {
     MavEventKind_MAV_EV_LINK_SYNC = 0;
     MavEventKind_MAV_EV_LINK_UP = 1;
@@ -43,6 +61,10 @@ enum MavEventKind {
     MavEventKind_MAV_EV_DATA_STALE = 19;
     MavEventKind_MAV_EV_ENGAGE_FAILED = 20;
     MavEventKind_MAV_EV_REPLY = 21;
+    MavEventKind_MAV_EV_WITHDRAWN = 22;
+    MavEventKind_MAV_EV_CONDITION_LOST = 23;
+    MavEventKind_MAV_EV_CMD_REFUSED = 24;
+    MavEventKind_MAV_EV_RELEASE_NEEDED = 25;
 }
 
 enum MavRequestKind {
@@ -68,6 +90,10 @@ enum MavRefuse {
     MavRefuse_MAV_REFUSE_ESTOP = 8;
     MavRefuse_MAV_REFUSE_BUSY = 9;
     MavRefuse_MAV_REFUSE_UNKNOWN_REQUEST = 10;
+    MavRefuse_MAV_REFUSE_STALE_DATA = 11;
+    MavRefuse_MAV_REFUSE_CONFIG = 12;
+    MavRefuse_MAV_REFUSE_STOPPING = 13;
+    MavRefuse_MAV_REFUSE_TOO_SOON = 14;
 }
 
 message MavDriveCmd {
@@ -112,6 +138,16 @@ message MavState {
     uint32 rc_rssi = 32;
     repeated uint32 servo = 33;
     bool sticks_neutral = 34;
+    uint32 samples = 35;
+    uint32 heartbeat_age_ms = 36;
+    uint32 attitude_age_ms = 37;
+    uint32 position_age_ms = 38;
+    uint32 gps_age_ms = 39;
+    uint32 ekf_age_ms = 40;
+    uint32 sys_age_ms = 41;
+    uint32 rc_age_ms = 42;
+    uint32 servo_age_ms = 43;
+    MavBrake parking_brake = 44;
 }
 
 message MavHealth {
@@ -133,6 +169,13 @@ message MavHealth {
     uint64 reopens = 16;
     uint32 last_reason = 17;
     string last_reason_name = 18;
+    uint64 tx_withdrawn = 19;
+    uint64 cmds_refused = 20;
+    MavCmdRefuse last_cmd_refuse = 21;
+    string config_error = 22;
+    uint32 stops = 23;
+    uint32 stop_tries = 24;
+    uint32 stop_age_ms = 25;
 }
 
 message MavEvent {

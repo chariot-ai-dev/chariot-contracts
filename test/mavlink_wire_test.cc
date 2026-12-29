@@ -7,6 +7,7 @@
 #include <pb_decode.h>
 #include <pb_encode.h>
 #include "mavlink_golden.hh"
+#include "mavlink_golden_2.hh"
 #include "system/mavlink/mavlink.pb.h"
 
 static int fails = 0;
@@ -71,7 +72,15 @@ VALUE(MavEventKind, MAV_EV_CLAMPED, 18);
 VALUE(MavEventKind, MAV_EV_DATA_STALE, 19);
 VALUE(MavEventKind, MAV_EV_ENGAGE_FAILED, 20);
 VALUE(MavEventKind, MAV_EV_REPLY, 21);
-COUNT(MavEventKind, 22);
+VALUE(MavEventKind, MAV_EV_WITHDRAWN, 22);
+VALUE(MavEventKind, MAV_EV_CONDITION_LOST, 23);
+VALUE(MavEventKind, MAV_EV_CMD_REFUSED, 24);
+VALUE(MavEventKind, MAV_EV_RELEASE_NEEDED, 25);
+COUNT(MavEventKind, 26);
+VALUE(MavBrake, MAV_BRAKE_UNKNOWN, 0);
+VALUE(MavBrake, MAV_BRAKE_SET, 1);
+VALUE(MavBrake, MAV_BRAKE_RELEASED, 2);
+COUNT(MavBrake, 3);
 VALUE(MavRequestKind, MAV_REQ_STATUS, 0);
 VALUE(MavRequestKind, MAV_REQ_SET_MODE, 1);
 VALUE(MavRequestKind, MAV_REQ_ARM, 2);
@@ -92,7 +101,21 @@ VALUE(MavRefuse, MAV_REFUSE_STICKS, 7);
 VALUE(MavRefuse, MAV_REFUSE_ESTOP, 8);
 VALUE(MavRefuse, MAV_REFUSE_BUSY, 9);
 VALUE(MavRefuse, MAV_REFUSE_UNKNOWN_REQUEST, 10);
-COUNT(MavRefuse, 11);
+VALUE(MavRefuse, MAV_REFUSE_STALE_DATA, 11);
+VALUE(MavRefuse, MAV_REFUSE_CONFIG, 12);
+VALUE(MavRefuse, MAV_REFUSE_STOPPING, 13);
+VALUE(MavRefuse, MAV_REFUSE_TOO_SOON, 14);
+COUNT(MavRefuse, 15);
+VALUE(MavCmdRefuse, MAV_CMD_OK, 0);
+VALUE(MavCmdRefuse, MAV_CMD_UNDATED, 1);
+VALUE(MavCmdRefuse, MAV_CMD_EXPIRED, 2);
+VALUE(MavCmdRefuse, MAV_CMD_FUTURE, 3);
+VALUE(MavCmdRefuse, MAV_CMD_ORDER, 4);
+VALUE(MavCmdRefuse, MAV_CMD_INVALID, 5);
+VALUE(MavCmdRefuse, MAV_CMD_UNSUPPORTED, 6);
+VALUE(MavCmdRefuse, MAV_CMD_OTHER_FEED, 7);
+VALUE(MavCmdRefuse, MAV_CMD_DISABLED, 8);
+COUNT(MavCmdRefuse, 9);
 
 int main() {
     {
@@ -164,6 +187,23 @@ int main() {
         golden("MavRequestCast", system_mavlink_MavRequestCast_fields, a, b, kGoldenMavRequestCast, system_mavlink_MavRequestCast_size);
         CHECK(b.kind == a.kind && b.mode == 15 && std::strcmp(b.source, a.source) == 0);
     }
-    std::printf(fails ? "mavlink_wire_test: %d FAILED\n" : "mavlink_wire_test: 7 messages match the prototype's wire\n", fails);
+    // the fields appended on 2026-12-29, alone: their numbers are fixed, too
+    {
+        system_mavlink_MavState a = system_mavlink_MavState_init_zero, b;
+        a.samples = 255; a.heartbeat_age_ms = 4000000011u; a.attitude_age_ms = 4000000012u; a.position_age_ms = 4000000013u;
+        a.gps_age_ms = 4000000014u; a.ekf_age_ms = 4000000015u; a.sys_age_ms = 4000000016u; a.rc_age_ms = 4000000017u;
+        a.servo_age_ms = 4000000018u; a.parking_brake = system_mavlink_MavBrake_MavBrake_MAV_BRAKE_RELEASED;
+        golden("MavState, appended", system_mavlink_MavState_fields, a, b, kGoldenMavState2, system_mavlink_MavState_size);
+        CHECK(b.samples == 255 && b.servo_age_ms == 4000000018u && b.parking_brake == a.parking_brake);
+    }
+    {
+        system_mavlink_MavHealth a = system_mavlink_MavHealth_init_zero, b;
+        a.tx_withdrawn = 5000000012; a.cmds_refused = 5000000013;
+        a.last_cmd_refuse = system_mavlink_MavCmdRefuse_MavCmdRefuse_MAV_CMD_DISABLED; set(a.config_error, std::string(63, 'e'));
+        a.stops = 4000000021u; a.stop_tries = 4000000022u; a.stop_age_ms = 4000000023u;
+        golden("MavHealth, appended", system_mavlink_MavHealth_fields, a, b, kGoldenMavHealth2, system_mavlink_MavHealth_size);
+        CHECK(b.tx_withdrawn == 5000000012 && b.last_cmd_refuse == a.last_cmd_refuse);
+    }
+    std::printf(fails ? "mavlink_wire_test: %d FAILED\n" : "mavlink_wire_test: 7 messages match the prototype's wire, and the appended fields theirs\n", fails);
     return fails ? 1 : 0;
 }

@@ -11,6 +11,7 @@ system_mavlink.MavState.mode_name   max_size:16
 system_mavlink.MavState.rc   max_count:8
 system_mavlink.MavState.servo   max_count:4
 system_mavlink.MavHealth.last_reason_name   max_size:20
+system_mavlink.MavHealth.config_error   max_size:64
 system_mavlink.MavEvent.name   max_size:20
 system_mavlink.MavEvent.text   max_size:64
 system_mavlink.MavRequest.source   max_size:16

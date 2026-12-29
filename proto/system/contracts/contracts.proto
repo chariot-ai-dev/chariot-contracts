@@ -256,6 +256,7 @@ message AckermannCmd {
     float throttle = 10;
     float brake = 11;
     float yaw_rate = 12;
+    uint64 ts_ms = 13;
 }
 
 message ControlDiagnostics {

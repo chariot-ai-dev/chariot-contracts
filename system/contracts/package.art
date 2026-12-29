@@ -370,6 +370,9 @@ message AckermannCmd {
     float  throttle                   // path 1 only, [0, 1]
     float  brake                      // path 1 only, [0, 1]
     float  yaw_rate                   // path 3 only: rad/s, + = LEFT (ENU); 0 otherwise (the car)
+    uint64 ts_ms                      // CLOCK_MONOTONIC when the command was made, ms, for a consumer on
+                                      // the same computer that has to know its age (the vehicle connector
+                                      // refuses 0). Appended 2026-12-29; the simulator path ignores it
 }
 
 interface senderReceiver AckermannCmdFeed {

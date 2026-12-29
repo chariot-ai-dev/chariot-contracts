@@ -5,8 +5,8 @@
 // Frames: ENU, v forward, omega + left (the contracts' conventions). Only MavState's attitude is NED / FRD,
 // as ArduPilot sends it.
 //
-// Wire names (package system.mavlink), field numbers and options are the prototype's (chariot_ws@7a03231):
-// the generated mavlink.proto and mavlink.options are byte-identical. See MIGRATION.md.
+// Wire names (package system.mavlink), field numbers and options of everything the prototype had
+// (chariot_ws@7a03231) are unchanged; what came later is appended after it. See MIGRATION.md.
 //
 // Codegen: artheia gen-fc-lib system/mavlink/package.art --out src/mavlink --proto-out proto --ns ara::mavlink
 
@@ -15,11 +15,13 @@ package system.mavlink
 // No import: no message here embeds a system.contracts type.
 
 // ---- the command (down) ------------------------------------------------------------------------------
-// The twist form of the drive command. Accepted beside the contracts' AckermannCmd (which is converted
-// with the `wheelbase` parameter); the newest of either is the command. seq is monotone: older ones are
-// dropped. Rule 1: no new command for 300 ms = zero velocity, for 1 s = HOLD and a new engage is needed.
+// The twist form of the drive command, beside the contracts' AckermannCmd (converted with the `wheelbase`
+// parameter). The feed that sends the first command after an engage drives until that drive ends; commands
+// of the other feed are refused. Commands are ordered by ts_ms, those of one ms by seq; an older or repeated
+// one, one without ts_ms and one that is 300 ms old are refused (MAV_EV_CMD_REFUSED).
+// Rule 1: when the newest command is 300 ms old the drive ends with HOLD, and a new engage is needed.
 message MavDriveCmd {
-    uint64 ts_ms
+    uint64 ts_ms                    // CLOCK_MONOTONIC when the command was made, ms: same computer only
     float  v                        // m/s, forward
     float  omega                    // rad/s, + left
     uint32 seq
@@ -30,23 +32,26 @@ interface senderReceiver MavDriveCmdFeed {
 
 // ---- the state (up) ----------------------------------------------------------------------------------
 enum MavLinkState {
-    MAV_LINK_DOWN  = 0              // no autopilot heartbeat
+    MAV_LINK_DOWN  = 0              // no autopilot: nothing for 5 s, or the byte channel is closed
     MAV_LINK_SYNC  = 1              // heartbeat seen, streams requested
     MAV_LINK_UP    = 2
-    MAV_LINK_STALE = 3              // no heartbeat for 1.5 s
+    MAV_LINK_STALE = 3              // no frame for 1.5 s, or no heartbeat for 3.5 s
 }
 enum MavDriveState {
     MAV_DRIVE_IDLE     = 0          // no setpoints
     MAV_DRIVE_ENGAGING = 1          // GUIDED requested
     MAV_DRIVE_ACTIVE   = 2          // commands flow as GUIDED velocity setpoints
-    MAV_DRIVE_ZEROING  = 3          // the command is stale: zero velocity streamed
-    MAV_DRIVE_YIELDED  = 4          // the autopilot left GUIDED without our request (operator, failsafe)
+    MAV_DRIVE_ZEROING  = 3          // no longer entered: a stale command ends the drive
+    MAV_DRIVE_YIELDED  = 4          // a person or a failsafe took over (mode, arming, sticks); until RELEASE
     MAV_DRIVE_ESTOP    = 5          // zero + HOLD + disarm, latched until RELEASE
 }
 
-// The vehicle as ArduPilot reports it. 10 Hz.
+// The vehicle as ArduPilot reports it. 10 Hz. The message is a collection of reports of different age:
+// `samples` says which have come on this connection, `*_age_ms` how old each was at ts_ms. A group without
+// its bit is unknown: its floats are NaN, mode is 0xFFFFFFFF ("UNKNOWN"), the rest 0; `armed` keeps what was
+// last seen. A value the autopilot itself reports as unknown (battery) is NaN, too.
 message MavState {
-    uint64 ts_ms                    // CLOCK_MONOTONIC of this sample, ms
+    uint64 ts_ms                    // CLOCK_MONOTONIC of this message, ms (not of the values)
     uint32 boot_ms                  // the autopilot's time_boot_ms of the newest attitude
     MavLinkState link
     uint32 mode                     // ArduRover's mode number (0 MANUAL, 4 HOLD, 15 GUIDED, ...)
@@ -86,9 +91,43 @@ message MavState {
     uint32 rc_rssi
     repeated uint32 servo [max_count:4]
     bool   sticks_neutral
+    // appended 2026-12-29: which reports there are, and how old
+    uint32 samples                  // bits: 1 heartbeat (mode, armed, system_status), 2 attitude (roll ..
+                                    // yawspeed, boot_ms), 4 position (lat, lon, alt), 8 GPS (gps_*),
+                                    // 16 EKF (ekf_*), 32 system (battery_*, sensors_*), 64 RC (rc*,
+                                    // sticks_neutral), 128 servo. 0: a producer that does not say
+    uint32 heartbeat_age_ms
+    uint32 attitude_age_ms
+    uint32 position_age_ms
+    uint32 gps_age_ms
+    uint32 ekf_age_ms
+    uint32 sys_age_ms
+    uint32 rc_age_ms
+    uint32 servo_age_ms
+    MavBrake parking_brake          // the controller's, as its status texts tell
+}
+// The controller's parking brake: set at every stop, and only a person releases it, with the radio's release switch
+// or at the joystick. Known only from status texts, which can get lost: for display, not for a decision.
+enum MavBrake {
+    MAV_BRAKE_UNKNOWN  = 0
+    MAV_BRAKE_SET      = 1          // GUIDED will be refused
+    MAV_BRAKE_RELEASED = 2          // a release is valid for 30 s
 }
 interface senderReceiver MavStateFeed {
     data MavState state
+}
+
+// Why a drive command was not taken.
+enum MavCmdRefuse {
+    MAV_CMD_OK          = 0
+    MAV_CMD_UNDATED     = 1         // no ts_ms
+    MAV_CMD_EXPIRED     = 2         // 300 ms old, or more, when it arrived
+    MAV_CMD_FUTURE      = 3         // dated later than now: another clock
+    MAV_CMD_ORDER       = 4         // older than one taken before, or the same again
+    MAV_CMD_INVALID     = 5         // not a number, or a steering angle outside the limit
+    MAV_CMD_UNSUPPORTED = 6         // an AckermannCmd.path that is not 0
+    MAV_CMD_OTHER_FEED  = 7         // the other feed drives
+    MAV_CMD_DISABLED    = 8         // accept_ackermann = false
 }
 
 // The link and the drive state with the counters. 2 Hz and on every change of link or drive.
@@ -103,14 +142,23 @@ message MavHealth {
     uint64 rx_seq_gaps
     uint64 rx_unknown
     uint64 rx_dropped_bytes
-    uint64 tx_frames
-    uint64 tx_dropped_frames        // the transport's queue was full: dropped whole (never cut)
+    uint64 tx_frames                // handed to the byte channel, the beginning of one included
+    uint64 tx_dropped_frames        // the kernel refused the frame: dropped whole
     uint64 setpoints
     uint64 clamped                  // commands outside v_max / omega_max (rule 7)
     uint64 ack_timeouts
     uint64 reopens
     uint32 last_reason              // MavEventKind of the last transition that stopped or refused driving
     string last_reason_name [max_size:20]
+    // appended 2026-12-29
+    uint64 tx_withdrawn             // requests taken back before they had left, and half-sent frames made invalid
+    uint64 cmds_refused             // drive commands not taken
+    MavCmdRefuse last_cmd_refuse    // why, for the last of them
+    string config_error [max_size:64]   // not empty: the parameters are wrong, arm and engage are refused
+    uint32 stops                    // bits: 1 forced disarm, 2 HOLD, 4 disarm: required, and no heartbeat has shown
+                                    // the effect yet. Until then arm and engage are refused
+    uint32 stop_tries               // how often the most repeated of them has been sent on this connection
+    uint32 stop_age_ms              // since the oldest of them was asked for
 }
 interface senderReceiver MavHealthFeed {
     data MavHealth health
@@ -125,21 +173,28 @@ enum MavEventKind {
     MAV_EV_ARMED          = 5
     MAV_EV_DISARMED       = 6
     MAV_EV_ENGAGED        = 7
-    MAV_EV_CMD_STALE      = 8       // rule 1
-    MAV_EV_CMD_HOLD       = 9       // rule 1
+    MAV_EV_CMD_STALE      = 8       // no longer sent
+    MAV_EV_CMD_HOLD       = 9       // rule 1: no command in time: HOLD. value = the gap, ms
     MAV_EV_YIELD_MODE     = 10      // rule 4: the arbiter must take the three YIELDs as an override
     MAV_EV_YIELD_DISARMED = 11
     MAV_EV_YIELD_STICKS   = 12      // rule 6
     MAV_EV_ESTOP          = 13
     MAV_EV_RELEASED       = 14
     MAV_EV_ACK            = 15      // code = MAV_CMD, value = MAV_RESULT
-    MAV_EV_ACK_TIMEOUT    = 16      // code = MAV_CMD
+    MAV_EV_ACK_TIMEOUT    = 16      // code = MAV_CMD: sent, unanswered or without effect. A stop goes on trying (MavHealth.stops)
     MAV_EV_STATUSTEXT     = 17      // value = severity, text
-    MAV_EV_CLAMPED        = 18
+    MAV_EV_CLAMPED        = 18      // rule 7: commands began to exceed a limit; v and omega are scaled together
     MAV_EV_DATA_STALE     = 19      // a stream the rules need (RC, EKF) stopped while driving: HOLD
     MAV_EV_ENGAGE_FAILED  = 20      // GUIDED refused, unanswered, or not shown in time
     MAV_EV_REPLY          = 21      // the answer to a MavRequest on req_in: code = MavRequestKind,
                                     // value = MavRefuse, name = the refusal, text = the request's source
+    MAV_EV_WITHDRAWN      = 22      // an accepted request never left: code = MAV_CMD, value = MavRefuse (why)
+    MAV_EV_CONDITION_LOST = 23      // while driving, the EKF lost its position or a failsafe came: HOLD.
+                                    // value = MavRefuse
+    MAV_EV_CMD_REFUSED    = 24      // code = MavCmdRefuse, value = how many since the last such event
+                                    // (at most one a second per reason)
+    MAV_EV_RELEASE_NEEDED = 25      // the parking brake is set: "use the release switch, then engage". When it is
+                                    // set, and again when GUIDED has been refused because of it
 }
 message MavEvent {
     uint64 ts_ms
@@ -176,14 +231,20 @@ enum MavRefuse {
     MAV_REFUSE_ESTOP     = 8
     MAV_REFUSE_BUSY      = 9
     MAV_REFUSE_UNKNOWN_REQUEST = 10
+    MAV_REFUSE_STALE_DATA = 11      // a report the rules need (RC, EKF) is missing or older than 1.5 s
+    MAV_REFUSE_CONFIG    = 12       // the connector's parameters are wrong (MavHealth.config_error)
+    MAV_REFUSE_STOPPING  = 13       // a stop is not confirmed yet (MavHealth.stops)
+    MAV_REFUSE_TOO_SOON  = 14       // the controller refused a mode 2 s ago or less: another try would only start
+                                    // its 2 s again. Nothing was sent
 }
 message MavRequest {
     MavRequestKind kind
     uint32 mode                     // SET_MODE
     string source [max_size:16]     // who asks, for the record
 }
-// The answer says whether the request was accepted and SENT; the autopilot's answer follows as a
-// MavEvent (ACK, MODE, ARMED, ENGAGED) and in MavState.
+// The answer says whether the request was ACCEPTED. It leaves at once or as soon as the channel has room;
+// if it cannot leave within 500 ms, or its conditions end before, MAV_EV_WITHDRAWN follows. The autopilot's
+// answer follows as a MavEvent (ACK, MODE, ARMED, ENGAGED) and in MavState.
 message MavReply {
     MavRefuse refuse
     string reason [max_size:20]
