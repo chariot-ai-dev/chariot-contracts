@@ -49,7 +49,7 @@ enum MavDriveState {
 // The vehicle as ArduPilot reports it. 10 Hz. The message is a collection of reports of different age:
 // `samples` says which have come on this connection, `*_age_ms` how old each was at ts_ms. A group without
 // its bit is unknown: its floats are NaN, mode is 0xFFFFFFFF ("UNKNOWN"), the rest 0; `armed` keeps what was
-// last seen. A value the autopilot itself reports as unknown (battery) is NaN, too.
+// last seen. A voltage or a current the autopilot itself reports as unknown is NaN, too; battery_pct is then -1.
 message MavState {
     uint64 ts_ms                    // CLOCK_MONOTONIC of this message, ms (not of the values)
     uint32 boot_ms                  // the autopilot's time_boot_ms of the newest attitude
@@ -71,8 +71,8 @@ message MavState {
     float  pitchspeed
     float  yawspeed
     // position
-    double lat                      // deg
-    double lon
+    double lat                      // deg. Without a GPS fix the autopilot reports 0 / 0, and the position
+    double lon                      // bit is set all the same: look at gps_fix (3 or more) first
     float  alt                      // m, AMSL
     uint32 gps_fix                  // GPS_FIX_TYPE
     uint32 gps_sats

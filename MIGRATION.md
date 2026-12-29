@@ -141,6 +141,8 @@ Only new fields and values, each after the last one of its message or enum. No n
 | `MavHealth` | 19 `tx_withdrawn`, 20 `cmds_refused`, 21 `last_cmd_refuse`, 22 `config_error`, 23 `stops`, 24 `stop_tries`, 25 `stop_age_ms` | the counters and texts for the above; which stops nobody has confirmed yet |
 | `AckermannCmd` | 13 `ts_ms` | when the command was made, CLOCK_MONOTONIC of the computer, ms. 0 = not dated: chariot-vehicle refuses it, other consumers do not look at it |
 
-Comments that no longer matched the connector are corrected: a command gap is a stop (rule 1), `CMD_STALE` and `ZEROING` no longer occur, an OK to a request means accepted, not sent.
+`MavDriveCmd` had its `ts_ms` from the start, but the prototype did not look at it. chariot-vehicle now refuses a command without one, too (`MAV_CMD_UNDATED`): a publisher that left it at 0 no longer drives.
+
+Comments that no longer matched the connector are corrected: a command gap is a stop (rule 1), `CMD_STALE` and `ZEROING` no longer occur, an OK to a request means accepted, not sent. An unknown battery percentage is -1, not NaN; and without a GPS fix `lat` and `lon` can be 0 / 0 although the position bit is set, so a reader looks at `gps_fix`.
 
 Compatibility, checked in both directions with `protoc`: for the 7 `system.mavlink` messages the old and the new schema give the same bytes for the old fields; an old reader keeps every field it knows and skips the new ones; a new reader of old bytes finds 0 in the new fields. Of the 74 messages and enums of the three packages none lost or changed a field. `test/mavlink_golden.hh` (the prototype's bytes) is unchanged; `test/mavlink_golden_2.hh` holds messages with the new fields.
