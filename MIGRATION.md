@@ -28,7 +28,7 @@ Format: [chariot-docs migration](https://github.com/chariot-ai-dev/chariot-docs/
 - **Not run:** VT-02 producer/consumer fixtures with incompatible revisions (frame, units, clock epoch, identity). The wire test round-trips matching encoders only, which VT-02 calls insufficient. They come with the spatial and consumer migrations.
 
 ## Follow-ups owned here
-- Move the chair's cross-repository interfaces in as their components migrate: Mav*, Cam*, the WC types, SPR headers. Unify the twist/drive command types (E3).
+- Move the chair's cross-repository interfaces in as their components migrate: Cam*, the WC types (SPR headers and Mav* are in, below). Unify the twist/drive command types (E3).
 - Fill `docs/` (frames, clocks, units: today in the package.art header), `model/` (the perception model contract: `network_view.json` 384x288 hfov 100) and `recording/` (the recording schema).
 - `clients/` and `golden/` belong to the car/road stack. Re-home them to chariot-workbench if no chair consumer appears.
 
@@ -106,3 +106,25 @@ sha256sum $G/proto/system/spr/spr.proto $G/proto/system/spr/spr.options
 ```
 
 Secret scan: `git -C $SPR show b6f3971 1740c2a 39436fe`, `git show <commit>:<file>` for every file those commits touch, `git -C $C show 78eeec1` and `git -C $S show 46ac402 8239bed 01ca8b1`, each searched with `grep -cE` for PEM private keys; GitHub, Hugging Face, AWS, Slack, OpenAI-style and Google API keys; password, secret, token and API-key assignments; signed-URL parameters (`X-Amz-Signature`, `X-Amz-Credential`, `sig=`, `token=`, `Signature=`); private IPv4 ranges (10/8, 172.16/12, 192.168/16); home-directory paths; `claude.ai`; `.pem`, `.key`, `.p12` names. Result: 0 hits. Also 0 IPv4 addresses of any range and 0 URLs. A planted positive control hit 5/5. gitleaks and trufflehog are not installed on pascal.
+
+## 2026-12-29: the system.mavlink schema from chariot_ws@7a03231
+
+The messages, enums and interfaces of the MAVLink connector. Its nodes and libraries go to chariot-vehicle in a step of their own.
+
+| Field | Content |
+|---|---|
+| Source | perotheia-packages/chariot_ws, branch `main`, `7a032319d196cffa8bcfb4542c75ab69f1feb43d`, path `packages/mavlink/system/mavlink/package.art`. |
+| Destination | `system/mavlink/package.art` |
+| Split method | One `git filter-repo` pass on a fresh clone of `main`: that path only, renamed; 3 commits, merged with `--allow-unrelated-histories`. Authors, dates and file contents are unchanged. In the commit messages the subject (without test counts) and the `Co-Authored-By` lines are kept; the bodies are dropped, because they describe parts of the source commits that are not here. Rules and old-to-new map (the kept commits): [`.paths`](docs/migration/chariot_ws-7a03231-mavlink-schema.paths), [`.message-callback.py`](docs/migration/chariot_ws-7a03231-mavlink-schema.message-callback.py), [`.commit-map`](docs/migration/chariot_ws-7a03231-mavlink-schema.commit-map). |
+| Cut | The nodes `MavCtrl` and `MavLink` (from `// ---- nodes` to the end), and `import system.contracts.*`, which only they needed. They become the package `system.vehicle` in chariot-vehicle. |
+| Changed | The header comment. Every message, enum and interface is verbatim, `MavDriveCmd` included: unifying it with `AckermannCmd` is a change of its own. |
+| Compatibility | Package name `system.mavlink`, message names, field numbers, enum values and options unchanged. `mavlink.proto` (sha256 `3075b185…`) and `mavlink.options` (`86f4e8f0…`) are **byte-identical** to the ones generated from the undivided package at 7a03231. That holds for artheia `d210760` (the prototype's), `7f78e98` (this CI's) and `3c8e4a3` (the Theia pin's). |
+| Generated | `src/mavlink/lib/`, `src/mavlink/impl/` and `proto/system/mavlink/` (`gen-fc-lib system/mavlink/package.art --out src/mavlink --proto-out proto --ns ara::mavlink`), tracked and diffed by CI like the other packages. |
+| Tests | `test/mavlink_wire_test.cc`: golden bytes for the 7 messages, encoded by `protoc` from the prototype's schema with every field set, strings and repeated fields full. nanopb must write exactly these bytes and read them back; every enum value and the number of values are fixed at compile time; a repeated field over its cap is refused. |
+| Licence | No licence file in the source; the org licence is an open owner decision. `license_review: pending` in the master lock. |
+| Secrets and privacy | Every blob, path, commit message and identity added by this import: no keys, tokens, passwords, network addresses, host names, home or data paths, or binaries. Each pattern was first shown to find a planted example that a later commit deletes. The commits keep the prototype's author identity, as in the earlier imports. |
+| Archive pointer | perotheia-packages/chariot_ws stays as is until migration acceptance. |
+
+Open, carried over unchanged:
+- `MavRefuse` ends at 10, but the connector also uses 11 (stale data), so a reader sees a value the schema does not name.
+- `MavRequest` and `MavRequestCast` have the same fields on purpose: Theia keeps one handler per message type and node, and a type used for both a call and a feed would never answer the call.
