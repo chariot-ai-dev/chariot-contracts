@@ -1,13 +1,18 @@
-// mavlink: the MAVLink connector to ArduPilot (ArduRover on the BeagleBone AI-64's R5F, or SITL).
-// Design: chariot_ws docs/WC-DESIGN.md (sections 2 and 3). The protocol and the rules live in two
-// libraries without Theia (//mavproto, //mavcore: mavcore::Terminator); the two nodes below wrap them:
-//   MavLink (runnable) owns the byte channel (serial:/dev/ttyRPMSG0 on the board, tcp/udp for SITL),
-//   MavCtrl (atomic)   terminates the protocol: state up, commands down, arm / mode, the failsafe rules.
-// Frames on the Theia side: ENU, v forward, omega + left (the contracts' conventions); the conversion to
-// MAVLink's NED is in mavcore, once.
+// mavlink: the messages of the MAVLink connector to ArduPilot (ArduRover on the board's R5F, or SITL).
+// The SCHEMA only: MavDriveCmd and MavRequest go down, MavState, MavHealth and MavEvent come up. The nodes
+// that speak it (MavCtrl, MavLink) are chariot-vehicle's, package system.vehicle. "Rule N" below are the
+// connector's failsafe rules, implemented and documented there (mavcore::Terminator).
+// Frames: ENU, v forward, omega + left (the contracts' conventions). Only MavState's attitude is NED / FRD,
+// as ArduPilot sends it.
+//
+// Wire names (package system.mavlink), field numbers and options are the prototype's (chariot_ws@7a03231):
+// the generated mavlink.proto and mavlink.options are byte-identical. See MIGRATION.md.
+//
+// Codegen: artheia gen-fc-lib system/mavlink/package.art --out src/mavlink --proto-out proto --ns ara::mavlink
+
 package system.mavlink
 
-import system.contracts.*      // EgoStateFeed (out), AckermannCmdFeed (in)
+// No import: no message here embeds a system.contracts type.
 
 // ---- the command (down) ------------------------------------------------------------------------------
 // The twist form of the drive command. Accepted beside the contracts' AckermannCmd (which is converted
@@ -201,56 +206,4 @@ message MavRequestCast {
 }
 interface senderReceiver MavRequestFeed {
     data MavRequestCast req
-}
-
-// ---- nodes -------------------------------------------------------------------------------------------
-// The terminator. A 10 ms timer runs mavcore::Terminator::tick (heartbeat, link timeouts, the setpoint
-// stream at 20 Hz, command freshness, acknowledgements). EgoState goes out with every new position
-// sample while the EKF reports a position; no EgoState = no position (consumers apply their stale rules).
-node atomic MavCtrl {
-    tipc type=0xD07D2601 instance=0
-    requires_timers
-    reporting = true
-    tag = "MavC"
-    ports {
-        server   ctl        provides MavCtlIf
-        receiver cmd_in     requires MavDriveCmdFeed
-        receiver ack_in     requires AckermannCmdFeed
-        receiver req_in     requires MavRequestFeed
-        sender   ego_out    provides EgoStateFeed
-        sender   state_out  provides MavStateFeed
-        sender   health_out provides MavHealthFeed
-        sender   event_out  provides MavEventFeed
-    }
-    params {
-        endpoint       : string = "serial:/dev/ttyRPMSG0"   // SITL: tcp:127.0.0.1:5760
-        sysid          : uint32 = 1       // our identity: the vehicle's system id ...
-        compid         : uint32 = 191     // ... as an onboard computer
-        v_max          : float  = 1.0     // m/s     (rule 7)
-        omega_max      : float  = 1.0     // rad/s
-        accel_max      : float  = 1.0     // m/s^2
-        decel_max      : float  = 2.5     // m/s^2
-        alpha_max      : float  = 3.0     // rad/s^2
-        wheelbase      : float  = 0.6     // m, the virtual wheelbase of the AckermannCmd conversion
-        cmd_fresh_ms   : uint32 = 300     // rule 1
-        cmd_hold_ms    : uint32 = 1000
-        stale_ms       : uint32 = 1500    // rule 2
-        down_ms        : uint32 = 5000
-        rc_steer_ch    : uint32 = 1       // RCMAP
-        rc_thr_ch      : uint32 = 3
-        rc_deadband    : uint32 = 60      // us
-        arm_needs_position : bool = false
-        accept_ackermann   : bool = true  // false: only MavDriveCmd is a command
-        hz_attitude    : float  = 25.0    // stream rates requested from ArduPilot
-        hz_local_pos   : float  = 25.0
-        state_hz       : float  = 10.0    // MavState
-    }
-}
-
-// The byte channel: opens `endpoint` (MavCtrl's parameter), reads, hands the bytes to MavCtrl, reopens
-// the device after an error (1 s between attempts). No ports: MavCtrl owns all Theia communication.
-node runnable MavLink {
-    tipc type=0xD07D2602 instance=0
-    tag = "MavL"
-    ports { }
 }

@@ -20,14 +20,18 @@ jobs:
           # untracked outputs). The generator writes workspace-relative labels, so it runs in
           # the export's root.
           T=$(mktemp -d); git archive HEAD | tar -x -C "$T"
-          rm -rf "$T/src/lib" "$T/proto/system/contracts" "$T/src/spr/lib" "$T/proto/system/spr"
+          rm -rf "$T/src/lib" "$T/proto/system/contracts" "$T/src/spr/lib" "$T/proto/system/spr" \
+                 "$T/src/mavlink/lib" "$T/proto/system/mavlink"
           (cd "$T" && artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts \
                    && artheia gen-fc-lib system/spr/package.art --out src/spr --proto-out proto --ns ara::spr \
+                   && artheia gen-fc-lib system/mavlink/package.art --out src/mavlink --proto-out proto --ns ara::mavlink \
                    && artheia parse system/system.art)
           diff -r "$T/src/lib" src/lib
           diff -r "$T/proto/system/contracts" proto/system/contracts
           diff -r "$T/src/spr/lib" src/spr/lib
           diff -r "$T/proto/system/spr" proto/system/spr
+          diff -r "$T/src/mavlink/lib" src/mavlink/lib
+          diff -r "$T/proto/system/mavlink" proto/system/mavlink
       - name: no tracked path overrides or sibling paths
         run: "! grep -rnE 'local_path_override|\\.\\./\\.\\./theia' --include=MODULE.bazel --include=*.bazel --include=.bazelrc ."
 # The Bazel wire test needs Theia from the master lock; it runs in the master CI once
