@@ -23,3 +23,11 @@ cc_test(
     copts = ["-std=c++17", "-Wall", "-Wextra"],
     deps = ["//proto/system/mavlink:mavlink_proto"],
 )
+
+# The signal schema (system.signals): its numbers, and its limits.
+cc_test(
+    name = "signals_wire_test",
+    srcs = ["signals_wire_test.cc"],
+    copts = ["-std=c++17", "-Wall", "-Wextra"],
+    deps = ["//proto/system/signals:signals_proto"],
+)

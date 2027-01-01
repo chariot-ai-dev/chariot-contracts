@@ -1,0 +1,68 @@
+// signals: the chair's lamps and sounds. Who wants something says so in a SignalRequest; the service (chariot-vehicle,
+// package system.vehicle, ChairSignals) decides what is shown and heard, and says it in SignalState. Nobody else
+// commands a lamp. Left and right are the chair's own.
+//
+// Codegen: artheia gen-fc-lib system/signals/package.art --out src/signals --proto-out proto --ns ara::signals
+package system.signals
+
+enum SignalTurn {
+    SIGNAL_TURN_NONE  = 0
+    SIGNAL_TURN_LEFT  = 1
+    SIGNAL_TURN_RIGHT = 2
+}
+enum SignalSound {
+    SIGNAL_SOUND_NONE  = 0
+    SIGNAL_SOUND_CHIME = 1          // friendly: "may I pass?"
+    SIGNAL_SOUND_HORN  = 2          // loud; only a person asks for it
+    SIGNAL_SOUND_BACK  = 3          // soft beeps while it backs up
+}
+enum SignalLight {
+    SIGNAL_LIGHT_AUTO = 0           // by `dark`
+    SIGNAL_LIGHT_OFF  = 1
+    SIGNAL_LIGHT_ON   = 2
+}
+enum SignalSource {
+    SIGNAL_SRC_NONE   = 0
+    SIGNAL_SRC_PERSON = 1           // the rider or a helper: stick, phone, radio
+    SIGNAL_SRC_DRIVE  = 2           // the chair driving by itself
+}
+
+// What one source wants now. It is a state, not an event: sent again at least twice a second, and forgotten when
+// `valid_ms` have passed. `horn_seq` is the one event: a new number is one press.
+message SignalRequest {
+    uint64 ts_ms                    // CLOCK_MONOTONIC when it was made: same computer only
+    SignalSource source             // one request is kept for each source; a person's turn and light win
+    SignalTurn turn                 // where it is about to go
+    bool   waits                    // stands because somebody is in the way
+    bool   fault                    // something is wrong: both sides blink
+    bool   dark                     // it is dark around: for the tail light
+    bool   reverses                 // is about to go backwards, or does
+    SignalLight light               // the tail light; there is no front light
+    uint32 horn_seq                 // from SIGNAL_SRC_PERSON only
+    uint32 valid_ms                 // 0: 1000; 2000 at most
+}
+interface senderReceiver SignalRequestFeed {
+    data SignalRequest req
+}
+
+// What is shown and heard. 10 Hz, and at once with every change. The lamps blink by themselves, all in step:
+// on while (phase_ms < on_ms), phase_ms counted on from ts_ms, modulo period_ms.
+message SignalState {
+    uint64 ts_ms                    // CLOCK_MONOTONIC
+    uint32 seq
+    bool   left                     // this side blinks
+    bool   right                    // both: hazard
+    bool   stop                     // red, bright
+    bool   tail                     // red, dim
+    bool   back                     // white, behind
+    SignalSound sound
+    uint32 sound_seq                // a new number: play `sound` once from its beginning. 0: nothing yet
+    uint32 period_ms
+    uint32 on_ms
+    uint32 phase_ms
+    string why [max_size:48]        // for the display and the record
+    uint32 outputs                  // lamp nodes that answer, a bit each; 0: none connected
+}
+interface senderReceiver SignalStateFeed {
+    data SignalState state
+}
