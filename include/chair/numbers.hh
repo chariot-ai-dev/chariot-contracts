@@ -4,7 +4,7 @@
 
 namespace chair::num {
 constexpr int kVersion = 1;
-constexpr const char* kSource = "21ce11d3a18de3b8";
+constexpr const char* kSource = "b67875a8aa33dbb2";
 constexpr double speed_max         = 1.5;   // owner: no faster in any mode
 constexpr double speed_start       = 0.8;   // owner: self-driving begins with it
 constexpr double speed_slow        = 0.5;   // proposal: near something: slow
@@ -14,7 +14,7 @@ constexpr double turn_max          = 1.0;   // proposal: rad/s
 constexpr double accel_max         = 0.6;   // proposal: m/s2, for comfort
 constexpr double decel_comfort     = 0.7;   // proposal: m/s2, a stop that is planned
 constexpr double decel_sure        = 1.0;   // assumed: m/s2, what every stopping way is computed with
-constexpr double brake_delay       = 0.1;   // assumed: from a command to the first change of speed
+constexpr double brake_delay       = 0.1;   // assumed: from a command leaving the last check to the first change of speed; a program that decides in steps adds its own step
 constexpr double turn_accel_max    = 1.5;   // assumed: rad/s2
 constexpr double turn_radius_min   = 0.8;   // proposal: self-driven manoeuvres are a car's: no turning on the spot
 constexpr double box_front         = 0.95;  // owner: driving box, ahead of the rear axle
