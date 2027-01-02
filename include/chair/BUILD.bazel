@@ -2,6 +2,9 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 # The values of system.drive as plain C++: for cores that know neither Theia nor protobuf.
 # Include as "chair/chair.hh".
+# numbers.hh as a file: tests elsewhere compare their own list with it
+exports_files(["numbers.hh"], visibility = ["//visibility:public"])
+
 cc_library(
     name = "chair",
     hdrs = ["chair.hh", "numbers.hh"],
