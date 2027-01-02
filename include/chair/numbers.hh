@@ -4,7 +4,7 @@
 
 namespace chair::num {
 constexpr int kVersion = 1;
-constexpr const char* kSource = "b67875a8aa33dbb2";
+constexpr const char* kSource = "c5b88156962c8473";
 constexpr double speed_max         = 1.5;   // owner: no faster in any mode
 constexpr double speed_start       = 0.8;   // owner: self-driving begins with it
 constexpr double speed_slow        = 0.5;   // proposal: near something: slow
@@ -27,6 +27,9 @@ constexpr double caster_x          = 0.63;  // measured: casters' swivels, ahead
 constexpr double caster_y          = 0.28;  // measured: to each side
 constexpr double caster_swing      = 0.162; // derived: circle round a swivel that the turning caster needs
 constexpr double park_room         = 0.05;  // proposal: while parking at creep speed: outline and casters with so much more, instead of the driving box, never wider than it. Simulation only until the owner says so
+constexpr double goal_near         = 0.3;   // proposal: base_link so near to the goal: arrived
+constexpr double park_near         = 0.06;  // proposal: the same while parking
+constexpr double park_turn         = 0.061; // proposal: rad, 3.5 degrees: so straight is parked
 constexpr double plan_spare        = 0.03;  // proposal: so much more than the last check asks for is planned with
 constexpr double wheelbase         = 0.57;  // measured: rear axle to the casters' wheels, driving ahead
 constexpr double track             = 0.565; // measured: rear wheel to rear wheel
