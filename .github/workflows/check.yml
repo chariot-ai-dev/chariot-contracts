@@ -22,11 +22,13 @@ jobs:
           T=$(mktemp -d); git archive HEAD | tar -x -C "$T"
           rm -rf "$T/src/lib" "$T/proto/system/contracts" "$T/src/spr/lib" "$T/proto/system/spr" \
                  "$T/src/mavlink/lib" "$T/proto/system/mavlink" \
-                 "$T/src/signals/lib" "$T/proto/system/signals"
+                 "$T/src/signals/lib" "$T/proto/system/signals" \
+                 "$T/src/drive/lib" "$T/proto/system/drive"
           (cd "$T" && artheia gen-fc-lib system/contracts/package.art --out src --proto-out proto --ns ara::contracts \
                    && artheia gen-fc-lib system/spr/package.art --out src/spr --proto-out proto --ns ara::spr \
                    && artheia gen-fc-lib system/mavlink/package.art --out src/mavlink --proto-out proto --ns ara::mavlink \
                    && artheia gen-fc-lib system/signals/package.art --out src/signals --proto-out proto --ns ara::signals \
+                   && artheia gen-fc-lib system/drive/package.art --out src/drive --proto-out proto --ns ara::drive \
                    && artheia parse system/system.art)
           diff -r "$T/src/lib" src/lib
           diff -r "$T/proto/system/contracts" proto/system/contracts
@@ -36,6 +38,8 @@ jobs:
           diff -r "$T/proto/system/mavlink" proto/system/mavlink
           diff -r "$T/src/signals/lib" src/signals/lib
           diff -r "$T/proto/system/signals" proto/system/signals
+          diff -r "$T/src/drive/lib" src/drive/lib
+          diff -r "$T/proto/system/drive" proto/system/drive
       - name: no tracked path overrides or sibling paths
         run: "! grep -rnE 'local_path_override|\\.\\./\\.\\./theia' --include=MODULE.bazel --include=*.bazel --include=.bazelrc ."
 # The Bazel wire test needs Theia from the master lock; it runs in the master CI once

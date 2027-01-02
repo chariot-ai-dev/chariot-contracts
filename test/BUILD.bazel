@@ -31,3 +31,11 @@ cc_test(
     copts = ["-std=c++17", "-Wall", "-Wextra"],
     deps = ["//proto/system/signals:signals_proto"],
 )
+
+# The chair's own chain (system.drive): messages and the cores' plain values agree.
+cc_test(
+    name = "drive_wire_test",
+    srcs = ["drive_wire_test.cc"],
+    copts = ["-std=c++17", "-Wall", "-Wextra"],
+    deps = ["//include/chair:convert"],
+)

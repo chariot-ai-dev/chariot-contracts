@@ -1,0 +1,22 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# The values of system.drive as plain C++: for cores that know neither Theia nor protobuf.
+# Include as "chair/chair.hh".
+cc_library(
+    name = "chair",
+    hdrs = ["chair.hh", "numbers.hh"],
+    strip_include_prefix = "/include",
+    visibility = ["//visibility:public"],
+)
+
+# system.drive's messages <-> those values. Include as "chair/convert.hh".
+cc_library(
+    name = "convert",
+    hdrs = ["convert.hh"],
+    strip_include_prefix = "/include",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":chair",
+        "//proto/system/drive:drive_proto",
+    ],
+)

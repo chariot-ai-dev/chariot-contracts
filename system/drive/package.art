@@ -1,0 +1,290 @@
+// drive: what passes between perception, the rules, the planner, the last check and the controller's link on the chair.
+// CH-DES-008 and CH-DES-010 (chariot-docs) say why. The same values as plain C++ for the cores: include/chair/chair.hh.
+//
+// ONE CLOCK: every *_ns here is CLOCK_MONOTONIC of the chair's Linux computer. A time that cannot be mapped to it makes
+// the data invalid; the receive time is never put in its place.
+// FRAMES: as in system.contracts. "odom" is the odometry frame: it drifts slowly and never jumps. base_link is the
+// rear axle's middle on the ground, x forward, y left.
+//
+// Codegen: artheia gen-fc-lib system/drive/package.art --out src/drive --proto-out proto --ns ara::drive
+package system.drive
+
+enum DriveClock {
+    DRIVE_CLOCK_NONE = 0            // not mapped: the data is invalid
+    DRIVE_CLOCK_MONO = 1
+}
+
+// ---- pose ------------------------------------------------------------------------------------------------------------
+message PoseOdom {
+    uint64 t_ns                     // when the chair was there
+    DriveClock clock
+    uint32 epoch                    // another number: a new odometry frame; nothing older may be joined with it
+    double x                        // m, odom
+    double y
+    double heading                  // rad, CCW
+    float  v                        // m/s along heading, negative backwards
+    float  w                        // rad/s, + left
+    float  sigma_xy                 // m, growth since 1 s ago
+    float  sigma_heading            // rad, same
+    float  clock_err_ms             // bound on the error of the clock's mapping
+}
+interface senderReceiver PoseOdomFeed {
+    data PoseOdom pose
+}
+
+// ---- ground map: the header; the cells travel as an RDS chunk, layers as in system.spr -----------------------------------
+message ViewAge {
+    uint32 view                     // number in the view table
+    uint32 camera                   // 0 fl, 1 fr, 2 rl, 3 rr
+    float  yaw                      // rad, the middle of the view in base_link
+    float  half_fov                 // rad
+    uint64 t_ns                     // capture of its newest picture that is in the map; 0: never
+    bool   ok                       // false: lost or older than its limit
+}
+message GroundMapHeader {
+    uint32 version                  // 1
+    uint32 seq                      // ties it to its chunk
+    uint64 t_ns                     // the map's reference time
+    uint64 pub_ns
+    DriveClock clock
+    uint32 epoch                    // of the odometry frame
+    bool   sim_truth                // drawn or from a simulator's truth, not seen
+    double x                        // the chair's pose at t_ns in odom; the cells are in base_link of this pose
+    double y
+    double heading
+    float  res                      // m per cell
+    uint32 nx                       // along x
+    uint32 ny                       // along y
+    float  x0                       // centre of cell (0, 0) in base_link
+    float  y0
+    uint32 chunk_bytes              // 3 planes of nx*ny bytes, row = y: SprClass, SprGroundUse, age in 0.05 s (255: never seen)
+    uint32 calibration              // number of the calibration used
+    repeated ViewAge views [max_count:12]
+}
+interface senderReceiver GroundMapFeed {
+    data GroundMapHeader map
+}
+
+// ---- persons and other things that move ----------------------------------------------------------------------------------
+enum TrackKind {
+    TRACK_UNKNOWN = 0
+    TRACK_PERSON  = 1
+    TRACK_CYCLIST = 2
+    TRACK_VEHICLE = 3
+    TRACK_ANIMAL  = 4
+}
+message Track {
+    uint32 id
+    TrackKind kind
+    float  x                        // m, odom, predicted to the set's t_ns
+    float  y
+    float  vx                       // m/s, odom
+    float  vy
+    float  p_xx                     // covariance of the position, m^2
+    float  p_xy
+    float  p_yy
+    float  sigma_v                  // m/s
+    float  radius                   // m
+    uint64 seen_ns                  // capture of the last look that saw it
+    uint32 looks
+}
+message TrackSet {
+    uint32 seq
+    uint64 t_ns                     // all tracks are predicted to this time
+    DriveClock clock
+    uint32 epoch
+    bool   sim_truth
+    repeated Track tracks [max_count:32]
+}
+interface senderReceiver TrackFeed {
+    data TrackSet set
+}
+
+// ---- near-field sensors ------------------------------------------------------------------------------------------------
+enum NearKind {
+    NEAR_NONE  = 0
+    NEAR_THING = 1                  // range to something
+    NEAR_EDGE  = 2                  // ground that goes down
+    NEAR_TOUCH = 3
+}
+message NearReading {
+    uint32 sensor
+    NearKind kind
+    bool   ok                       // false: silent or broken. Not seen is not free
+    float  x                        // m, base_link: where the sensor sits
+    float  y
+    float  yaw                      // rad, where it looks
+    float  half_fov
+    float  range                    // m; 0: nothing within its reach
+    float  drop                     // m, NEAR_EDGE: how far the ground goes down; 0: none
+    uint64 t_ns
+}
+message NearSet {
+    uint32 seq
+    repeated NearReading readings [max_count:16]
+}
+interface senderReceiver NearFeed {
+    data NearSet near
+}
+
+// ---- who has the chair --------------------------------------------------------------------------------------------------
+enum DriverKind {
+    DRIVER_UNKNOWN = 0
+    DRIVER_NOBODY  = 1
+    DRIVER_RIDER   = 2              // the stick
+    DRIVER_HELPER  = 3              // the radio
+    DRIVER_SELF    = 4              // the chair by itself
+}
+message StickState {
+    uint32 seq
+    uint64 t_ns
+    bool   link                     // false: the rest means nothing
+    bool   button
+    float  ahead                    // -1 .. 1
+    float  right                    // -1 .. 1, + = turn RIGHT, also in reverse
+    DriverKind driver
+    bool   brake_closed             // the parking brake
+}
+interface senderReceiver StickFeed {
+    data StickState stick
+}
+
+// ---- the rules' word to the planner -------------------------------------------------------------------------------------
+enum DriveCommand {
+    DRIVE_STOP     = 0
+    DRIVE_GO       = 1              // along the way to the goal
+    DRIVE_SLOW     = 2
+    DRIVE_CREEP    = 3
+    DRIVE_WAIT     = 4              // stands for somebody; may go on by itself
+    DRIVE_YIELD    = 5              // gives way: a short move aside or back is allowed
+    DRIVE_DETOUR   = 6              // round what stands in the way, on `side`
+    DRIVE_BACK_UP  = 7
+    DRIVE_FOLLOW   = 8              // swims with the stream `target`
+    DRIVE_PARK     = 9              // the leg `leg` of a manoeuvre to the goal's pose
+    DRIVE_HAND_OVER = 10            // stands and gives the chair to a person, for `reason`
+}
+enum DriveSide {
+    DRIVE_SIDE_ANY   = 0
+    DRIVE_SIDE_LEFT  = 1
+    DRIVE_SIDE_RIGHT = 2
+}
+enum DriveReason {
+    DRIVE_WHY_NONE      = 0
+    DRIVE_WHY_PERSON    = 1
+    DRIVE_WHY_GROUP     = 2
+    DRIVE_WHY_THING     = 3
+    DRIVE_WHY_ROAD      = 4
+    DRIVE_WHY_CROSSING  = 5
+    DRIVE_WHY_UNKNOWN_GROUND = 6
+    DRIVE_WHY_NO_ROOM   = 7
+    DRIVE_WHY_STEP      = 8
+    DRIVE_WHY_TRAFFIC   = 9
+    DRIVE_WHY_GOAL      = 10        // arrived
+    DRIVE_WHY_ASKED     = 11        // a person wished it
+    DRIVE_WHY_FAULT     = 12        // a camera, the map or the pose is missing
+    DRIVE_WHY_BRAKE     = 13        // the parking brake is closed
+}
+// A state, sent again at least five times a second. Without a fresh one the planner plans a stop.
+message DrivePermit {
+    uint32 seq
+    uint64 t_ns
+    uint32 valid_ms                 // 500 at most
+    uint32 generation               // rises with every new goal and every new start; an older one is refused
+    DriveCommand command
+    DriveReason reason
+    DriveSide side
+    float  v_max                    // m/s, never above the limit in the number table
+    float  room                     // m, the distance to keep now
+    bool   has_goal
+    double goal_x                   // odom
+    double goal_y
+    double goal_heading             // only for DRIVE_PARK
+    uint32 target                   // stream or track
+    uint32 leg
+}
+interface senderReceiver DrivePermitFeed {
+    data DrivePermit permit
+}
+
+// ---- the planner's answer ----------------------------------------------------------------------------------------------
+enum PlanResult {
+    PLAN_RESULT_NONE  = 0
+    PLAN_RESULT_GOOD  = 1
+    PLAN_RESULT_STOP  = 2           // only the way to stop is valid
+    PLAN_RESULT_LATE  = 3
+    PLAN_RESULT_FAIL  = 4
+}
+message PlanPoint {
+    float  t                        // s from the plan's t_ns
+    float  x                        // m, odom
+    float  y
+    float  heading                  // rad
+    float  v                        // m/s, negative backwards
+    float  w                        // rad/s, + left
+}
+message DrivePlan {
+    uint32 seq
+    uint64 t_ns                     // the state it starts from
+    uint32 epoch
+    uint32 permit_seq               // the permission it was made under
+    uint32 generation
+    PlanResult result
+    float  solve_ms
+    repeated PlanPoint way  [max_count:48]
+    repeated PlanPoint stop [max_count:24]   // always there: how the chair comes to rest from here
+}
+interface senderReceiver DrivePlanFeed {
+    data DrivePlan plan
+}
+
+// ---- the last check ---------------------------------------------------------------------------------------------------
+enum CheckResult {
+    CHECK_NONE    = 0
+    CHECK_PASSED  = 1
+    CHECK_STOPPED = 2
+    CHECK_WARNED  = 3               // a person drives: a warning only
+}
+message CheckState {
+    uint32 seq
+    uint64 t_ns
+    CheckResult result
+    DriveReason reason
+    float  x                        // m, base_link: where the outline would touch
+    float  y
+    float  map_age_ms
+    float  pose_age_ms
+}
+interface senderReceiver CheckFeed {
+    data CheckState check
+}
+
+// ---- wishes of a person, by touch, voice or stick --------------------------------------------------------------------------
+enum WishKind {
+    WISH_NONE     = 0
+    WISH_GO       = 1
+    WISH_STOP     = 2
+    WISH_GOAL     = 3
+    WISH_PARK     = 4
+    WISH_YES      = 5
+    WISH_NO       = 6
+    WISH_FASTER   = 7
+    WISH_SLOWER   = 8
+    WISH_LEFT     = 9               // at the next fork
+    WISH_RIGHT    = 10
+    WISH_RESUME   = 11
+    WISH_WHAT     = 12              // "what is around me?"
+}
+message Wish {
+    uint32 seq                      // a new number is a new wish; the same one again is not
+    uint64 t_ns
+    uint32 valid_ms
+    uint32 source                   // 1 touch, 2 voice, 3 stick
+    WishKind kind
+    double x                        // odom, WISH_GOAL and WISH_PARK
+    double y
+    double heading
+    bool   has_heading
+}
+interface senderReceiver WishFeed {
+    data Wish wish
+}
