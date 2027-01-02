@@ -66,7 +66,7 @@ struct Stick { uint64_t t_ns = 0; bool link = false, button = false, brake_close
 enum class Command : uint8_t { stop, go, slow, creep, wait, yield, detour, back_up, follow, park, hand_over };
 enum class Side : uint8_t { any, left, right };
 enum class Reason : uint8_t { none, person, group, thing, road, crossing, unknown_ground, no_room, step, traffic, goal,
-                              asked, fault, brake };
+                              asked, fault, brake, no_stick, no_pose, no_map, no_tracks };
 struct Permit {
     uint32_t seq = 0; uint64_t t_ns = 0; uint32_t valid_ms = 0, generation = 0;
     Command command = Command::stop; Reason reason = Reason::none; Side side = Side::any;

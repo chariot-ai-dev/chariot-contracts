@@ -181,8 +181,12 @@ enum DriveReason {
     DRIVE_WHY_TRAFFIC   = 9
     DRIVE_WHY_GOAL      = 10        // arrived
     DRIVE_WHY_ASKED     = 11        // a person wished it
-    DRIVE_WHY_FAULT     = 12        // a camera, the map or the pose is missing
+    DRIVE_WHY_FAULT     = 12        // something is broken that has no word of its own below
     DRIVE_WHY_BRAKE     = 13        // the parking brake is closed
+    DRIVE_WHY_NO_STICK  = 14        // nothing, or something too old, from the rider's stick
+    DRIVE_WHY_NO_POSE   = 15        // the chair does not know where it is
+    DRIVE_WHY_NO_MAP    = 16        // no ground map: the cameras or the network are missing
+    DRIVE_WHY_NO_TRACKS = 17        // no word about persons
 }
 // A state, sent again at least five times a second. Without a fresh one the planner plans a stop.
 message DrivePermit {

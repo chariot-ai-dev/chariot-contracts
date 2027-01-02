@@ -67,6 +67,10 @@ enum DriveReason {
     DriveReason_DRIVE_WHY_ASKED = 11;
     DriveReason_DRIVE_WHY_FAULT = 12;
     DriveReason_DRIVE_WHY_BRAKE = 13;
+    DriveReason_DRIVE_WHY_NO_STICK = 14;
+    DriveReason_DRIVE_WHY_NO_POSE = 15;
+    DriveReason_DRIVE_WHY_NO_MAP = 16;
+    DriveReason_DRIVE_WHY_NO_TRACKS = 17;
 }
 
 enum PlanResult {

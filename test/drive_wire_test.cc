@@ -14,6 +14,8 @@ SAME(chair::Command::hand_over, system_drive_DriveCommand_DriveCommand_DRIVE_HAN
 SAME(chair::Command::follow, system_drive_DriveCommand_DriveCommand_DRIVE_FOLLOW);
 SAME(chair::Command::stop, system_drive_DriveCommand_DriveCommand_DRIVE_STOP);
 SAME(chair::Reason::brake, system_drive_DriveReason_DriveReason_DRIVE_WHY_BRAKE);
+SAME(chair::Reason::no_stick, system_drive_DriveReason_DriveReason_DRIVE_WHY_NO_STICK);
+SAME(chair::Reason::no_tracks, system_drive_DriveReason_DriveReason_DRIVE_WHY_NO_TRACKS);
 SAME(chair::Reason::unknown_ground, system_drive_DriveReason_DriveReason_DRIVE_WHY_UNKNOWN_GROUND);
 SAME(chair::Side::right, system_drive_DriveSide_DriveSide_DRIVE_SIDE_RIGHT);
 SAME(chair::Driver::self, system_drive_DriverKind_DriverKind_DRIVER_SELF);

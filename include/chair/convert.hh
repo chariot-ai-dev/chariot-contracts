@@ -90,7 +90,7 @@ inline system_drive_StickState to(const Stick& s, uint32_t seq) {
 
 inline Permit from(const system_drive_DrivePermit& m) {
     Permit p; p.seq = m.seq; p.t_ns = m.t_ns; p.valid_ms = m.valid_ms; p.generation = m.generation;
-    p.command = in(m.command, Command::hand_over, Command::stop); p.reason = in(m.reason, Reason::brake, Reason::none);
+    p.command = in(m.command, Command::hand_over, Command::stop); p.reason = in(m.reason, Reason::no_tracks, Reason::none);
     p.side = in(m.side, Side::right, Side::any); p.v_max = m.v_max; p.room = m.room; p.has_goal = m.has_goal;
     p.goal = {m.goal_x, m.goal_y, m.goal_heading}; p.target = m.target; p.leg = m.leg;
     return p;
